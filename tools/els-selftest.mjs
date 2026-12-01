@@ -381,6 +381,12 @@ function check(name, cond, detail = "") {
   await runInspectTests(check);
 }
 
+// 13. Добыча (loot/)
+{
+  const { runLootTests } = await import("./loot-selftest.mjs");
+  await runLootTests(check);
+}
+
 console.log(`ELS selftest: ${passed} прошло, ${failures.length} не прошло`);
 for (const f of failures) console.log(`  ✗ ${f}`);
 process.exit(failures.length ? 1 : 0);

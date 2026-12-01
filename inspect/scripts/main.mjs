@@ -438,10 +438,9 @@ function resolveRequest(req, senderId) {
 
   if (sys.range) {
     if (!tokenDoc) return { deny: "NeedToken", user, scene, region, behavior };
-    const c = tokenDoc.object?.center ?? {
-      x: tokenDoc.x + (tokenDoc.width * scene.grid.size) / 2,
-      y: tokenDoc.y + (tokenDoc.height * scene.grid.size) / 2
-    };
+    // По сохранённому месту: x/center едут с анимацией, а в фоновой вкладке ГМа она стоит.
+    const p = tokenDoc._source ?? tokenDoc;
+    const c = { x: p.x + (p.width * scene.grid.size) / 2, y: p.y + (p.height * scene.grid.size) / 2 };
     const px = region.polygonTree?.testPoint?.(c) ? 0 : distToPolygons(c.x, c.y, regionPolys(region));
     if (!inRange(sys, pxToUnits(px, scene.grid.size, scene.grid.distance))) {
       return { deny: "TooFar", user, scene, region, behavior };

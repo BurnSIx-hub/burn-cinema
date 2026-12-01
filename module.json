@@ -25,6 +25,7 @@
     "npc/scripts/main.mjs",
     "madness/scripts/index.js",
     "inspect/scripts/main.mjs",
+    "loot/scripts/main.mjs",
     "scripts/catalog.js"
   ],
   "styles": [
@@ -35,6 +36,7 @@
     "npc/styles/npc-cards.css",
     "madness/styles/madness.css",
     "inspect/styles/inspect.css",
+    "loot/styles/loot.css",
     "styles/catalog.css"
   ],
   "languages": [
@@ -107,6 +109,16 @@
       "lang": "en",
       "name": "English",
       "path": "inspect/lang/en.json"
+    },
+    {
+      "lang": "ru",
+      "name": "Русский",
+      "path": "loot/lang/ru.json"
+    },
+    {
+      "lang": "en",
+      "name": "English",
+      "path": "loot/lang/en.json"
     }
   ],
   "socket": true,

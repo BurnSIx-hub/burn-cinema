@@ -64,6 +64,15 @@ const CARDS = [
     icon: "fa-solid fa-magnifying-glass",
     gmOnly: true,
     run: () => game.burnCinema?.openInspect?.()
+  },
+  {
+    id: "loot",
+    title: "Добыча",
+    sub: "Обыск тел: что лежит на мобах и кто что нашёл",
+    playerTitle: "Вид окна добычи",
+    playerSub: "Каким будет ваше окно обыска: кожа, камень или тень",
+    icon: "fa-solid fa-sack",
+    run: () => game.burnCinema?.openLoot?.()
   }
 ];
 
@@ -87,8 +96,8 @@ class CinemaCatalog extends ApplicationV2 {
       <button type="button" class="burncat-card" data-card="${c.id}">
         <i class="burncat-icon ${c.icon}"></i>
         <span class="burncat-text">
-          <span class="burncat-title">${c.title}</span>
-          <span class="burncat-sub">${c.sub}</span>
+          <span class="burncat-title">${(!game.user.isGM && c.playerTitle) || c.title}</span>
+          <span class="burncat-sub">${(!game.user.isGM && c.playerSub) || c.sub}</span>
         </span>
         <i class="burncat-go fa-solid fa-chevron-right"></i>
       </button>`).join("");
@@ -151,7 +160,7 @@ Hooks.once("ready", () => {
   CARDS.forEach((c, i) => {
     Hooks.callAll("hubRegisterTile", {
       moduleId: `cinema-${c.id}`,
-      title: c.title,
+      title: (!game.user.isGM && c.playerTitle) || c.title,
       icon: c.icon,
       order: 30 + i,
       gmOnly: c.gmOnly,

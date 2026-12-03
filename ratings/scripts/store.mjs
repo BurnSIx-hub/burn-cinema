@@ -56,6 +56,17 @@ export async function saveChapters(chapters) {
   await game.settings.set(MODULE_ID, SETTING_CHAPTERS, chapters);
 }
 
+/**
+ * Все записи глав — по одной. Чтение, шифрование и запись разнесены по времени
+ * (await), и два голоса подряд читали один снимок: второй затирал первый.
+ */
+let _queue = Promise.resolve();
+function serial(fn) {
+  const p = _queue.then(fn, fn);
+  _queue = p.catch(() => {});
+  return p;
+}
+
 export function newId() {
   return foundry.utils.randomID(16);
 }
@@ -65,7 +76,8 @@ function emptyStats() {
 }
 
 /** Create a draft chapter (not yet open for voting). GM only. */
-export async function createChapter({ title, poster = "", description = "" }) {
+export const createChapter = (opts) => serial(() => _createChapter(opts));
+async function _createChapter({ title, poster = "", description = "" }) {
   const chapters = getChapters();
   const number = chapters.reduce((m, c) => Math.max(m, c.number ?? 0), 0) + 1;
   const chapter = {
@@ -86,19 +98,19 @@ export async function createChapter({ title, poster = "", description = "" }) {
   return chapter;
 }
 
-export async function updateChapter(id, patch) {
+export const updateChapter = (id, patch) => serial(async () => {
   const chapters = getChapters();
   const ch = chapters.find((c) => c.id === id);
   if (!ch) return null;
   Object.assign(ch, patch);
   await saveChapters(chapters);
   return ch;
-}
+});
 
-export async function deleteChapter(id) {
+export const deleteChapter = (id) => serial(async () => {
   const chapters = getChapters().filter((c) => c.id !== id);
   await saveChapters(chapters);
-}
+});
 
 export async function setStatus(id, status) {
   return updateChapter(id, { status });
@@ -120,7 +132,8 @@ export async function decryptVotes(chapter) {
  * Record (or replace) one user's vote. GM only — the write half of the socket
  * handshake. Decrypts the blob, updates it, recomputes public stats, re-encrypts.
  */
-export async function recordVote(chapterId, userId, scores) {
+export const recordVote = (chapterId, userId, scores) => serial(() => _recordVote(chapterId, userId, scores));
+async function _recordVote(chapterId, userId, scores) {
   const chapters = getChapters();
   const ch = chapters.find((c) => c.id === chapterId);
   if (!ch) return null;
@@ -201,7 +214,8 @@ export function esc(s) {
  * One-time upgrade of pre-encryption chapters (0.1.x stored a plaintext `votes`
  * object). GM only. Encrypts the votes, fills in stats, drops the plaintext.
  */
-export async function migrateLegacy() {
+export const migrateLegacy = () => serial(_migrateLegacy);
+async function _migrateLegacy() {
   if (!game.user?.isGM) return;
   const chapters = getChapters();
   let migrated = 0;

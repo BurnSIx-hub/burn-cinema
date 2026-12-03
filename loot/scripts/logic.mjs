@@ -41,14 +41,23 @@ export function isWorldFile(name, worldId) {
 export function normalizeItem(src = {}) {
   const s = src ?? {};
   const qty = int(s.qty, 1, 1);
+  let data = s.data && typeof s.data === "object" ? s.data : {};
+  let unident = !!s.unident;
+  // Вещь уже неопознана в Foundry (снаряжение моба, перетащенная из листа):
+  // признак переезжает в свой флаг, иначе игрок увидел бы настоящее имя,
+  // а переключатель ГМа показывал бы «опознано».
+  if (data.system?.identified === false) {
+    unident = true;
+    data = { ...data, system: { ...data.system, identified: true } };
+  }
   return {
     id: str(s.id) || randomHex(6),
-    data: s.data && typeof s.data === "object" ? s.data : {},
+    data,
     qty,
     check: !!s.check,       // false — видно сразу
     dc: int(s.dc, 12, 0, 40),
     clue: !!s.clue,
-    unident: !!s.unident,
+    unident,
     eq: !!s.eq,             // было надето на мобе
     broken: !!s.broken,
     found: !!s.found,
@@ -189,20 +198,46 @@ export function rarityOf(data) {
 
 /* ─────────────────────────────── Файл ────────────────────────────────── */
 
-export function parseFile(json) {
+/** Сколько держим запись тела, которого нет ни на одной сцене: удалённый токен вернут через Ctrl+Z. */
+export const GONE_MS = 30 * 24 * 3600 * 1000;
+
+/**
+ * Разобрать файл → {bodies, gone}. Нечитаемый файл — ошибка, а не пустой набор:
+ * иначе следующая запись затёрла бы всю добычу мира.
+ */
+export function readFile(json) {
   let d = json;
-  if (typeof json === "string") { try { d = JSON.parse(json); } catch { return {}; } }
-  const out = {};
-  for (const [k, v] of Object.entries(d?.bodies ?? {})) {
-    if (isKey(k) && v && typeof v === "object") out[k] = normalizeRecord(v);
+  if (typeof json === "string") {
+    try { d = JSON.parse(json); } catch { throw new Error("Добыча: файл хранилища повреждён — запись остановлена, чтобы не стереть добычу"); }
   }
-  return out;
+  if (!d || typeof d !== "object") throw new Error("Добыча: файл хранилища повреждён — запись остановлена, чтобы не стереть добычу");
+  const bodies = {}, gone = {};
+  for (const [k, v] of Object.entries(d.bodies ?? {})) {
+    if (isKey(k) && v && typeof v === "object") bodies[k] = normalizeRecord(v);
+  }
+  for (const [k, t] of Object.entries(d.gone ?? {})) {
+    if (bodies[k] && Number.isFinite(Number(t))) gone[k] = Number(t);
+  }
+  return { bodies, gone };
 }
 
-export function buildFile(bodies, used) {
-  const out = {};
-  for (const k of [...used].sort()) if (bodies[k] && isKey(k)) out[k] = normalizeRecord(bodies[k]);
-  return { version: STORE_VERSION, bodies: out };
+export const parseFile = (json) => readFile(json).bodies;
+
+/**
+ * Файл для записи. Записи тел, которых нет на сценах, держим GONE_MS с момента,
+ * как их не стало (gone), потом выбрасываем.
+ */
+export function buildFile(bodies, used, gone = {}, now = Date.now()) {
+  const out = {}, away = {};
+  for (const k of Object.keys(bodies).sort()) {
+    if (!isKey(k) || !bodies[k]) continue;
+    if (used.has(k)) { out[k] = normalizeRecord(bodies[k]); continue; }
+    const since = Number(gone[k]) || now;
+    if (now - since >= GONE_MS) continue;
+    out[k] = normalizeRecord(bodies[k]);
+    away[k] = since;
+  }
+  return { version: STORE_VERSION, bodies: out, gone: away };
 }
 
 /** Вещь для персонажа: без чужих id, не надета, не настроена. */

@@ -28,11 +28,10 @@ const typeLabel = (k) => {
   return game.i18n.localize(c?.label ?? c ?? k);
 };
 
-/** Обыскано хоть раз — не трогаем: игроки уже видели. */
-function touched(td) {
-  const rec = getRecord(keyOf(td));
+/** Обыскано хоть раз — не трогаем: игроки уже видели. rec — запись из файла, иначе из памяти. */
+function touched(td, rec = getRecord(keyOf(td))) {
   if (!rec) return false;
-  return Object.keys(td.flags[MODULE_ID][FLAG].tried ?? {}).length > 0
+  return Object.keys(td.flags?.[MODULE_ID]?.[FLAG]?.tried ?? {}).length > 0
     || rec.coins.taken > 0 || rec.items.some((i) => i.taken) || rec.equip.rolled;
 }
 
@@ -183,14 +182,18 @@ export async function runScatter({ bodies, budget, packs, coins, items, gear, ta
     ready[t.id] = made;
   }
   const keys = Object.fromEntries(list.map((t) => [t.id, keyOf(t) ?? newKey()]));
+  // Пока тянулись наборы, игрок мог открыть тело: проверяем ещё раз — уже под очередью записи.
   const recs = await mutate((all) => {
     const out = {};
     for (const t of list) {
       const p = plan[t.id];
       const r = normalizeRecord(all[keys[t.id]] ?? {});
+      if (all[keys[t.id]] && touched(t, r)) continue;
       const manual = r.items.filter((i) => !i.auto); // положенное ГМом руками остаётся
       const have = new Set(manual.map((i) => `${i.data.type}|${i.data.name}`));
-      r.items = [...manual, ...ready[t.id].filter((i) => !have.has(`${i.data.type}|${i.data.name}`))];
+      // Без вещей и снаряжения («только монеты») прежний расклад вещей не трогаем.
+      const keep = items || gear ? [] : r.items.filter((i) => i.auto);
+      r.items = [...manual, ...keep, ...ready[t.id].filter((i) => !have.has(`${i.data.type}|${i.data.name}`))];
       if (coins) r.coins = { ...r.coins, den: "gp", now: p.coins.now, max: p.coins.max, found: p.coins.now, taken: 0 };
       r.harvest = !!p.harvest;
       r.check = { ...r.check, skill: p.skill, dc: p.dc };
@@ -198,9 +201,10 @@ export async function runScatter({ bodies, budget, packs, coins, items, gear, ta
     }
     return out;
   }, Object.values(keys));
-  for (const t of list) await syncFlag(t, keys[t.id], recs[t.id]);
+  const done = list.filter((t) => recs[t.id]);
+  for (const t of done) await syncFlag(t, keys[t.id], recs[t.id]);
   drawAllBadges();
-  return { done: list.length, skipped: bodies.length - list.length, total: pool.length };
+  return { done: done.length, skipped: bodies.length - done.length, total: pool.length };
 }
 
 /* ───────────────────────────────── Окно ───────────────────────────────── */

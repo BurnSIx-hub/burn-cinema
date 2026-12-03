@@ -170,7 +170,32 @@ async function handleUserUpdate(user, changes) {
 /*  GM-side mutations (ownership + state)                                     */
 /* -------------------------------------------------------------------------- */
 
-async function gmTakeRole(sceneId, roleId, user) {
+/**
+ * Взять/отпустить роль — строго по одной. Раньше две одновременные заявки
+ * читали один снимок сцен: вторая запись затирала takenBy первой, а права
+ * на актёра у первого игрока оставались. Сцены перед записью перечитываются,
+ * чтобы не затереть правку ГМа, сделанную, пока шли обновления актёров.
+ */
+let _queue = Promise.resolve();
+function serial(fn) {
+  const p = _queue.then(fn, fn);
+  _queue = p.catch((e) => WARN("request failed:", e));
+  return p;
+}
+
+/** Записать takenBy поверх свежего снимка сцен. changes: [[roleId, userId|null]]. */
+async function writeTaken(changes) {
+  const scenes = getScenes();
+  for (const s of scenes) for (const r of s.roles ?? []) {
+    for (const [id, who] of changes) if (r.id === id) r.takenBy = who;
+  }
+  await setScenes(scenes);
+}
+
+const gmTakeRole = (sceneId, roleId, user) => serial(() => takeRole(sceneId, roleId, user));
+const gmLeaveRole = (sceneId, roleId, user) => serial(() => leaveRole(sceneId, roleId, user));
+
+async function takeRole(sceneId, roleId, user) {
   LOG("gmTakeRole called", { sceneId, roleId, userName: user?.name });
   const scenes = getScenes();
   const scene = findScene(scenes, sceneId);
@@ -194,6 +219,7 @@ async function gmTakeRole(sceneId, roleId, user) {
 
   // One player — one role. Release any other roles this user already holds
   // across all scenes before taking the new one.
+  const changes = [];
   for (const s of scenes) {
     for (const r of s.roles) {
       if (r.id === roleId) continue;
@@ -202,7 +228,7 @@ async function gmTakeRole(sceneId, roleId, user) {
       if (prevActor) {
         await releaseActorOwnership(prevActor, user.id);
       }
-      r.takenBy = null;
+      changes.push([r.id, null]);
     }
   }
 
@@ -211,12 +237,12 @@ async function gmTakeRole(sceneId, roleId, user) {
   ownership[user.id] = CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER;
   await actor.update({ ownership });
 
-  role.takenBy = user.id;
-  await setScenes(scenes);
+  changes.push([roleId, user.id]);
+  await writeTaken(changes);
   refreshAllOpenApps();
 }
 
-async function gmLeaveRole(sceneId, roleId, user) {
+async function leaveRole(sceneId, roleId, user) {
   const scenes = getScenes();
   const scene = findScene(scenes, sceneId);
   const role = findRole(scene, roleId);
@@ -230,8 +256,7 @@ async function gmLeaveRole(sceneId, roleId, user) {
     await releaseActorOwnership(actor, role.takenBy);
   }
 
-  role.takenBy = null;
-  await setScenes(scenes);
+  await writeTaken([[roleId, null]]);
   refreshAllOpenApps();
 }
 

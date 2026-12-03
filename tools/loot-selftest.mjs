@@ -84,10 +84,22 @@ export async function runLootTests(check) {
 
   // Файл
   check("добыча: файл своего мира", X.isWorldFile(X.newFileName("beftest"), "beftest") && !X.isWorldFile(X.newFileName("a-b"), "a") && !X.isWorldFile("loot-a-x.json", "a"));
-  check("добыча: мусорный файл — пусто", Object.keys(X.parseFile("{oops")).length === 0 && Object.keys(X.parseFile({ bodies: { bad: {} } })).length === 0);
-  const K2 = X.newKey();
-  const bf = X.buildFile({ [K]: rec, [K2]: rec }, new Set([K]));
-  check("добыча: в файле только ключи мира", Object.keys(bf.bodies).join() === K && X.parseFile(JSON.stringify(bf))[K].items.length === 3);
+  const throws = (f) => { try { f(); return false; } catch { return true; } };
+  check("добыча: битый файл — ошибка, а не пустота", throws(() => X.parseFile("{oops")) && throws(() => X.parseFile("")) && throws(() => X.parseFile("null")));
+  check("добыча: чужие ключи в файле отброшены", Object.keys(X.parseFile({ bodies: { bad: {} } })).length === 0);
+  const K2 = X.newKey(), K3 = X.newKey(), now = 1e12;
+  const bf = X.buildFile({ [K]: rec, [K2]: rec, [K3]: rec, bad: rec }, new Set([K]), { [K3]: now - X.GONE_MS }, now);
+  const back = X.readFile(JSON.stringify(bf));
+  check("добыча: запись пропавшего тела держится", Object.keys(bf.bodies).sort().join() === [K, K2].sort().join() && bf.gone[K2] === now && !(K in bf.gone) && back.bodies[K].items.length === 3 && back.gone[K2] === now, JSON.stringify(bf.gone));
+  const bf2 = X.buildFile(back.bodies, new Set([K, K2]), back.gone, now + 5);
+  check("добыча: тело вернулось — срок снят", !(K2 in bf2.gone) && K2 in bf2.bodies);
+  check("добыча: через 30 дней запись уходит", !(K2 in X.buildFile(back.bodies, new Set([K]), back.gone, now + X.GONE_MS).bodies));
+
+  // Неопознанная вещь Foundry
+  const unk = X.normalizeItem(item({ data: { name: "Меч +2", type: "weapon", system: { identified: false, unidentified: { name: "Меч" } } } }));
+  check("добыча: неопознанное из Foundry прячет имя", unk.unident && unk.data.system.identified === true && unk.data.system.unidentified.name === "Меч");
+  const unkOff = X.normalizeItem({ ...unk, unident: false });
+  check("добыча: ГМ опознал — так и остаётся", !unkOff.unident && X.itemForActor(unkOff).system.identified === true && X.itemForActor(unk).system.identified === false);
 
   // Вещь для героя
   const src = item({ qty: 3, broken: true, unident: true, clue: true });

@@ -90,10 +90,14 @@ class LootManager extends ApplicationV2 {
     return here.find((t) => t.id === this.selected) ?? here[0] ?? null;
   }
 
-  /** Кого правим: отмеченные, иначе открытый моб. */
+  /**
+   * Кого правим: отмеченные, если их несколько, иначе открытый моб.
+   * Один отмеченный становится открытым (см. _renderHTML): раньше открыт был A,
+   * отмечен B — и «Добавить», «Сброс», «Очистить» уходили в B.
+   */
   get targets() {
     const m = this.bodies().filter((t) => this.marked.has(t.id));
-    if (m.length) return m;
+    if (m.length > 1) return m;
     return this.td ? [this.td] : [];
   }
 
@@ -114,6 +118,8 @@ class LootManager extends ApplicationV2 {
     const sel = list.find((t) => t.id === this.selected);
     if (this.follow && sel) this.tab = tabOf(sel);
     this.follow = false;
+    const only = this.marked.size === 1 ? list.find((t) => this.marked.has(t.id)) : null;
+    if (only) { this.selected = only.id; this.tab = tabOf(only); }
     this.tab ??= TABS.find((t) => by[t].length);
     const td = this.td;
     this.selected = td?.id ?? null;
@@ -263,7 +269,11 @@ class LootManager extends ApplicationV2 {
 
   async #click(ev) {
     const tabBtn = ev.target.closest("[data-tab]");
-    if (tabBtn) { this.tab = tabBtn.dataset.tab; return this.render(); }
+    if (tabBtn) {
+      this.tab = tabBtn.dataset.tab;
+      if (this.marked.size === 1) this.marked.clear(); // иначе отмеченный вернул бы свою вкладку
+      return this.render();
+    }
     const row = ev.target.closest("[data-body]");
     if (row) return this.#bodyClick(ev, row.dataset.body);
     const tool = ev.target.closest("[data-tool]")?.dataset.tool;

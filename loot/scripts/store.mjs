@@ -6,10 +6,10 @@
  * сервер отдаёт мир всем клиентам без фильтра.
  */
 
-import { MODULE_ID, FLAG, STORE_DIR, parseFile, buildFile, newFileName, isWorldFile, isKey, normalizeRecord } from "./logic.mjs";
+import { MODULE_ID, FLAG, STORE_DIR, readFile, buildFile, newFileName, isWorldFile, isKey, normalizeRecord } from "./logic.mjs";
 
 const FP = () => foundry.applications.apps.FilePicker.implementation;
-const state = { bodies: {}, file: null, loaded: false, queue: Promise.resolve() };
+const state = { bodies: {}, gone: {}, file: null, loaded: false, queue: Promise.resolve() };
 
 async function ensureDir() {
   try { return await FP().browse("data", STORE_DIR, { extensions: [".json"] }); } catch { /* папки ещё нет */ }
@@ -21,17 +21,21 @@ async function ensureDir() {
 
 async function read() {
   const res = await ensureDir();
-  let file = null, bodies = {};
+  let file = null, bodies = {}, gone = {};
   for (const path of [...(res.files ?? [])].sort()) {
     const name = decodeURIComponent(path.split("/").pop());
     if (!isWorldFile(name, game.world.id)) continue;
     const r = await fetch(`${foundry.utils.getRoute(path)}?t=${Date.now()}`, { cache: "no-store" });
     if (!r.ok) throw new Error(`Добыча: не прочитан файл хранилища (${r.status})`);
+    let got;
+    try { got = readFile(await r.text()); } catch (e) { throw new Error(`${e.message} (${STORE_DIR}/${name})`); }
     file = name;
-    Object.assign(bodies, parseFile(await r.text()));
+    Object.assign(bodies, got.bodies);
+    Object.assign(gone, got.gone);
   }
   state.file = file ?? state.file;
   state.bodies = bodies;
+  state.gone = gone;
   state.loaded = true;
 }
 
@@ -74,11 +78,13 @@ export function mutate(fn, extraKeys = []) {
     const used = usedKeys();
     for (const k of extraKeys) used.add(k);
     const name = state.file ?? newFileName(game.world.id);
-    const file = new File([JSON.stringify(buildFile(work, used))], name, { type: "application/json" });
+    const built = buildFile(work, used, state.gone);
+    const file = new File([JSON.stringify(built)], name, { type: "application/json" });
     const res = await FP().upload("data", STORE_DIR, file, {}, { notify: false });
     if (!res?.path) throw new Error("Добыча: файл не записан");
     state.file = name;
-    state.bodies = work;
+    state.bodies = built.bodies;
+    state.gone = built.gone;
     const gms = game.users.filter((u) => u.isGM && u.active && u.id !== game.user.id).map((u) => u.id);
     if (gms.length) game.socket.emit(`module.${MODULE_ID}`, { type: "loot.storeChanged" }, { recipients: gms });
     return result;

@@ -26,6 +26,7 @@ import {
   distToPolygons, pxToUnits, inRange, placePlaque
 } from "./logic.mjs";
 import { openInspectManager } from "./manager.mjs";
+import { claimSkillRoll } from "../../scripts/roll-check.mjs";
 import { loadStore, getSecret } from "./store.mjs";
 import { openInspectEditor } from "./editor.mjs";
 import { migrateLegacyTexts } from "./migrate.mjs";
@@ -431,9 +432,15 @@ function resolveRequest(req, senderId) {
   const sys = normalizeSystem(behavior.system);
   const user = game.users.get(senderId);
   if (!user || user.isGM) return null;
+  // Зона — только на сцене, которую игрок сейчас смотрит: иначе по uuid из
+  // консоли читались бы тексты любой сцены мира.
+  if (!scene || user.viewedScene !== scene.id) return null;
   const tokenDoc = req.tokenId ? scene?.tokens.get(req.tokenId) : null;
   if (req.tokenId && !tokenDoc) return null;
   if (tokenDoc && !tokenDoc.testUserPermission(user, "OWNER")) return null;
+  // Этажи v14: зона другого этажа токену недоступна.
+  const lvl = tokenDoc ? (tokenDoc._source?.level ?? tokenDoc.level ?? null) : null;
+  if (lvl && typeof region.includedInLevel === "function" && !region.includedInLevel(lvl)) return null;
   const actor = tokenDoc?.actor ?? user.character ?? null;
 
   if (sys.range) {
@@ -486,6 +493,15 @@ async function handleRequest(req, senderId) {
   await loadStore();
   const res = resolveRequest(req, senderId);
   if (!res) return;
+  // Итог броска из пакета — только если такой бросок есть в чате.
+  if (!res.deny && res.plan.needRoll && !(await claimSkillRoll({
+    userId: res.user.id, actorId: res.actor?.id, skill: res.sys.skill, total: res.total
+  }))) {
+    ui.notifications.warn(LF("GmRollMissing", { who: res.actor?.name ?? res.user.name, total: res.total ?? "—" }));
+    res.deny = "RollMissing";
+    res.scene = res.behavior.parent.parent;
+    res.region = res.behavior.parent;
+  }
   if (res.deny) {
     // Отказ — только объяснение, без текста зоны.
     const notice = {

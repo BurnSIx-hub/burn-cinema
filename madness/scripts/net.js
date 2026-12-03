@@ -36,9 +36,16 @@ export function dispatch(action, userId, payload = {}) {
   }
 }
 
+/** Команды, которые вправе слать только ГМ. Остальное (status) — только о себе. */
+const GM_ONLY = new Set(["flash", "ping"]);
+
 Hooks.once("ready", () => {
-  game.socket.on(SOCKET, (msg) => {
+  // Отправителя называет сервер (второй аргумент), полю from из пакета не верим.
+  game.socket.on(SOCKET, (msg, senderId) => {
     if (!msg || msg.scope !== SCOPE) return;
-    handlers.get(msg.action)?.(msg);
+    const sender = game.users.get(senderId);
+    if (!sender) return;
+    if (GM_ONLY.has(msg.action) ? !sender.isGM : (!sender.isGM && msg.userId !== senderId)) return;
+    handlers.get(msg.action)?.({ ...msg, from: senderId });
   });
 });

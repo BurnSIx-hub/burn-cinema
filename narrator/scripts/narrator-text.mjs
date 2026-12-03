@@ -723,8 +723,10 @@ Hooks.once("ready", () => {
   console.log(`[${MODULE_ID}] ready`);
   ensureOverlay();
 
-  game.socket.on(SOCKET_EVENT, msg => {
+  // senderId подставляет сервер: текст нарратора показываем только от ГМа.
+  game.socket.on(SOCKET_EVENT, (msg, senderId) => {
     if (msg?.type !== "showText" || game.user.isGM) return;
+    if (!game.users.get(senderId)?.isGM) return;
     const targets = msg.data?.targets ?? [];
     if (!targets.length || targets.includes(game.user.id)) {
       displayNarratorText(msg.data);

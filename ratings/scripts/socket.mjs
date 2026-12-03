@@ -21,8 +21,16 @@ export function wireSocket({ openVoteDialog, refreshApps }) {
   game.socket.on(CHANNEL, onMessage);
 }
 
-async function onMessage(msg) {
+/**
+ * senderId подставляет сервер — подделать его нельзя. Команды окнам шлёт только
+ * ГМ; голос пишется за отправителя (userId из пакета не берём) и только
+ * в открытую главу.
+ */
+async function onMessage(msg, senderId) {
   if (!msg || typeof msg !== "object") return;
+  const sender = game.users.get(senderId);
+  if (!sender) return;
+  if (msg.t !== "vote" && !sender.isGM) return;
   switch (msg.t) {
     case "openVote":
       // Players (and any non-GM) get the rating dialog popped for them.
@@ -38,14 +46,14 @@ async function onMessage(msg) {
     case "vote":
       // Only the GM writes. If several GMs are online, the primary one wins.
       if (game.user.isGM && game.users.activeGM?.isSelf !== false) {
-        await handleIncomingVote(msg);
+        await handleIncomingVote({ ...msg, userId: senderId });
       }
       break;
   }
 }
 
 async function handleIncomingVote({ chapterId, userId, scores }) {
-  const ch = await recordVote(chapterId, userId, scores);
+  const ch = await recordVote(chapterId, userId, scores, { openOnly: true });
   if (!ch) return;
   const voter = game.users.get(userId);
   ui.notifications?.info(

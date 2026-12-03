@@ -882,7 +882,9 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
 
 // ── Socket handler ─────────────────────────────────────────────────────────────
 
-function handleSocket(data) {
+function handleSocket(data, senderId) {
+  // senderId подставляет сервер: карточки показывает только ГМ.
+  if (!data || !game.users.get(senderId)?.isGM) return;
   if (data.type === "receiveCard") {
     const isForMe = !data.userId || data.userId === game.user.id;
     if (!isForMe || game.user.isGM) return;

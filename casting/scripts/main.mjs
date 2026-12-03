@@ -205,6 +205,13 @@ async function takeRole(sceneId, roleId, user) {
     return;
   }
 
+  // Игрок берёт роль только в активной сцене: иначе заявкой из консоли
+  // можно было получить права на любого актёра из черновой сцены ГМа.
+  if (!user.isGM && !scene.isActive) {
+    WARN("gmTakeRole: scene is not active", { sceneId, user: user.name });
+    return;
+  }
+
   // Already taken by someone else? Block.
   if (role.takenBy && role.takenBy !== user.id) {
     LOG("gmTakeRole: blocked, taken by", role.takenBy);

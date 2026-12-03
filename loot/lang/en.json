@@ -7,6 +7,8 @@
     "Gone": "It is already gone.",
     "Error": "That failed. Tell the GM: the details are on their screen.",
     "GmError": "Loot: {error}",
+    "RollMissing": "The roll did not reach the GM — roll again.",
+    "GmRollMissing": "Loot: roll by {who} ({total}) is not in the chat — not counted",
     "GmLost": "Loot: could not return to the body, hand out manually: {list}",
     "StoreError": "Loot: could not read the store (see console).",
     "FlavorSearch": "{skill}: searching ({name})",

@@ -21,6 +21,7 @@ import { drawBadge, drawAllBadges } from "./badge.mjs";
 import { registerLook, askLook, openLooks } from "./chooser.mjs";
 import { CONTEST } from "./scatter-logic.mjs";
 import { claim, answer, needsContest, contestOf, claimFaces, dropUser, dropBody, showAsk, closeAsk, closeAllAsks } from "./contest.mjs";
+import { claimSkillRoll } from "../../scripts/roll-check.mjs";
 
 const SOCKET = `module.${MODULE_ID}`;
 const L = (k) => game.i18n.localize(`BURNLOOT.${k}`);
@@ -333,6 +334,14 @@ async function onRoll(msg, senderId) {
   const { td, flag, user, actor } = a;
   const total = Number(msg.total);
   if (!Number.isFinite(total)) return;
+  await loadStore();
+  const skill = getRecord(flag.key)?.check.skill;
+  if (!skill) return;
+  // Итог из пакета — только если такой бросок есть в чате.
+  if (!(await claimSkillRoll({ userId: user.id, actorId: actor.id, skill, total }))) {
+    gmLine(LF("GmRollMissing", { who: actor.name, total }));
+    return note(user, "RollMissing");
+  }
   const res = await mutate((all) => {
     const rec = all[flag.key];
     if (!rec || !rec.check.on) return null;
@@ -439,12 +448,17 @@ async function onTake(msg, senderId) {
   const a = authorize(msg, senderId);
   if (!a) return;
   if (a.deny) return note(a.user, a.deny);
-  const { td, flag, user, actor } = a;
+  const { td, flag, user, actor, tokenDoc } = a;
+  // Взять в обход окна (пакетом из консоли, или окно пережило F5 у ГМа):
+  // окно становится открытым, поломка надетого бросается, как при открытии.
+  if (!viewers.has(td.uuid)) viewers.set(td.uuid, new Map());
+  viewers.get(td.uuid).set(user.id, tokenDoc.id);
   // Под очередью записи: метим взятым и отдаём. Ошибка выдачи отменяет запись.
   const wanted = [];
   const res = await mutate(async (all) => {
-    const rec = all[flag.key] ? normalizeRecord(all[flag.key]) : null;
+    let rec = all[flag.key] ? normalizeRecord(all[flag.key]) : null;
     if (!rec) return null;
+    if (!rec.equip.rolled) all[flag.key] = rec = rollBroken(rec).rec;
     const tried = Object.keys(lootFlag(td)?.tried ?? {}).length > 0;
     if (rec.harvest && rec.check.on && !tried) return null;
     const every = msg.item === "all";

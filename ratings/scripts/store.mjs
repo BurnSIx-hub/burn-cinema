@@ -132,11 +132,12 @@ export async function decryptVotes(chapter) {
  * Record (or replace) one user's vote. GM only — the write half of the socket
  * handshake. Decrypts the blob, updates it, recomputes public stats, re-encrypts.
  */
-export const recordVote = (chapterId, userId, scores) => serial(() => _recordVote(chapterId, userId, scores));
-async function _recordVote(chapterId, userId, scores) {
+export const recordVote = (chapterId, userId, scores, opts) => serial(() => _recordVote(chapterId, userId, scores, opts));
+async function _recordVote(chapterId, userId, scores, { openOnly = false } = {}) {
   const chapters = getChapters();
   const ch = chapters.find((c) => c.id === chapterId);
   if (!ch) return null;
+  if (openOnly && ch.status !== "open") return null; // голос игрока — только в открытую главу
 
   const clean = {};
   for (const label of ch.criteria) {

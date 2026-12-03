@@ -89,6 +89,8 @@
     "DefaultFail": "Nothing of note.",
     "TooFar": "You can't make it out from here — move closer.",
     "NeedToken": "Select your character first.",
+    "RollMissing": "The roll did not reach the GM — inspect again.",
+    "GmRollMissing": "Inspect: roll by {who} ({total}) is not in the chat — not counted",
     "NoGM": "No GM in the game — nothing can be inspected.",
     "Error": "Inspect: error (see console)",
     "RollFlavor": "Inspect \"{title}\": {skill}",

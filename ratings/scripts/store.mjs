@@ -132,7 +132,13 @@ export async function recordVote(chapterId, userId, scores) {
   }
   if (!Object.keys(clean).length) return null;
 
-  const raw = (await decryptJSON(ch.enc)) ?? {};
+  // Голоса не расшифровались (у ГМа в этом браузере другой ключ или его нет):
+  // записать новый голос поверх — значит стереть все прежние. Отказываем.
+  const raw = ch.enc ? await decryptJSON(ch.enc) : {};
+  if (!raw || typeof raw !== "object") {
+    ui.notifications?.error(i18n("Notify.KeyMismatch"), { permanent: true });
+    return null;
+  }
   raw[userId] = { scores: clean, overall: mean(Object.values(clean)), at: Date.now() };
 
   ch.stats = computeStatsFromRaw(raw, ch.criteria);

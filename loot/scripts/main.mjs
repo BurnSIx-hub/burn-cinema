@@ -264,7 +264,7 @@ function pushViews(td, rec, extra = {}) {
 /** Что спору нужно от обыска. */
 const contestDeps = {
   shown: shownItem,
-  give: (actor, list) => giveItems(actor, list),
+  deliver: (td, key, actor, res) => deliver(td, key, actor, res),
   report: async (td, actor, res) => { if (game.settings.get(MODULE_ID, "lootChat")) await report(td, actor, res); },
   changed: async (td, rec = null) => {
     const key = lootFlag(td)?.key;
@@ -360,10 +360,13 @@ function partyActors() {
 
 const STACK = new Set(["consumable", "loot"]);
 
-async function giveItems(actor, list) {
-  const updates = [], creates = [];
+/** Выдать вещи. В given попадают id выданных записей — даже если дальше упало. */
+async function giveItems(actor, list, given = new Set()) {
+  const updates = [], creates = [], stacked = [], lootIds = new Map();
   for (const it of list) {
     const d = itemForActor(it, { brokenSuffix: L("BrokenSuffix"), unidentName: L("UnidentName") });
+    d._id = foundry.utils.randomID(); // свой id: по нему видно, какие вещи дошли
+    lootIds.set(d._id, it.id);
     const same = STACK.has(d.type) && !it.unident && !it.clue && !it.broken
       ? actor.items.find((x) => x.type === d.type && x.name === d.name && x.img === d.img
         && x.system.identified !== false && !x.system.container
@@ -373,21 +376,62 @@ async function giveItems(actor, list) {
       const u = updates.find((x) => x._id === same.id);
       if (u) u["system.quantity"] += it.qty;
       else updates.push({ _id: same.id, "system.quantity": (same.system.quantity ?? 1) + it.qty });
+      stacked.push(it.id);
     } else creates.push(d);
   }
-  // Сначала создание: если данные не примут, стопки не изменятся и вещи вернутся на тело.
   if (creates.length) {
-    const made = await actor.createEmbeddedDocuments("Item", creates);
+    const made = await actor.createEmbeddedDocuments("Item", creates, { keepId: true });
+    for (const x of made) if (lootIds.has(x.id)) given.add(lootIds.get(x.id));
     if (made.length !== creates.length) throw new Error("создание вещей отменено другим модулем");
   }
-  if (updates.length) await actor.updateEmbeddedDocuments("Item", updates);
+  if (updates.length) {
+    await actor.updateEmbeddedDocuments("Item", updates);
+    for (const id of stacked) given.add(id);
+  }
 }
 
-async function giveCoins(shares, den) {
+/** Раздать монеты. done.paid — сколько уже дошло, даже если дальше упало. */
+async function giveCoins(taker, shares, den, done = { paid: 0 }) {
   for (const [id, n] of Object.entries(shares)) {
-    const actor = game.actors.get(id);
-    const cur = Number(actor?.system?.currency?.[den] ?? 0);
-    await actor?.update({ [`system.currency.${den}`]: cur + n });
+    // Несвязанный актёр токена не лежит в game.actors — его доля идёт ему напрямую.
+    const actor = id === taker.id ? taker : game.actors.get(id);
+    if (!actor) continue;
+    const cur = Number(actor.system?.currency?.[den] ?? 0);
+    await actor.update({ [`system.currency.${den}`]: cur + n });
+    done.paid += n;
+  }
+}
+
+/**
+ * Отдать взятое — уже после записи файла, где оно помечено взятым.
+ * Раньше выдача шла до записи, и сбой записи оставлял вещь и у героя, и на теле.
+ * Если выдача сорвалась, не дошедшее возвращается на тело, а ошибка летит дальше.
+ */
+async function deliver(td, key, actor, res) {
+  const given = new Set(), done = { paid: 0 };
+  try {
+    if (res.items.length) await giveItems(actor, res.items, given);
+    if (res.coins) await giveCoins(actor, res.shares, res.rec.coins.den, done);
+  } catch (err) {
+    const back = new Set(res.items.filter((it) => !given.has(it.id)).map((it) => it.id));
+    const coins = res.coins - done.paid;
+    try {
+      const rec = await mutate(async (all) => {
+        const r = all[key] ? normalizeRecord(all[key]) : null;
+        if (!r) return null;
+        for (const it of r.items) if (back.has(it.id)) it.taken = false;
+        r.coins.taken = Math.max(0, r.coins.taken - coins);
+        all[key] = r;
+        return r;
+      });
+      await contestDeps.changed(td, rec);
+    } catch (e) {
+      const lost = res.items.filter((it) => back.has(it.id)).map((it) => shownItem(it).name);
+      if (coins) lost.push(`${coins} ${den(res.rec.coins.den)}`);
+      console.error(`${MODULE_ID} | добыча: не вернул на тело`, lost, e);
+      ui.notifications.error(LF("GmLost", { list: lost.join(", ") }), { permanent: true });
+    }
+    throw err;
   }
 }
 
@@ -412,15 +456,9 @@ async function onTake(msg, senderId) {
     if (!items.length && !coins) return { rec, gone: !wanted.length, nothing: true };
     for (const it of items) it.taken = true;
     rec.coins.taken += coins;
-    let shares = {};
-    if (items.length) await giveItems(actor, items);
-    if (coins) {
-      // Несвязанный актёр токена не лежит в game.actors — тогда монеты ему напрямую.
-      const linked = game.actors.get(actor.id) === actor;
-      shares = linked ? splitCoins(coins, partyActors(), actor.id, rec.split) : { [actor.id]: coins };
-      if (linked) await giveCoins(shares, rec.coins.den);
-      else await actor.update({ [`system.currency.${rec.coins.den}`]: Number(actor.system.currency?.[rec.coins.den] ?? 0) + coins });
-    }
+    // Несвязанный актёр токена не лежит в game.actors — тогда монеты только ему.
+    const linked = game.actors.get(actor.id) === actor;
+    const shares = !coins ? {} : linked ? splitCoins(coins, partyActors(), actor.id, rec.split) : { [actor.id]: coins };
     all[flag.key] = rec;
     return { rec, items, coins, shares };
   });
@@ -428,6 +466,7 @@ async function onTake(msg, senderId) {
   for (const it of wanted) claim(td, it, user, actor, contestDeps);
   if (res.gone) { pushViews(td, res.rec); return note(user, "Gone"); }
   if (res.nothing) return pushViews(td, res.rec);
+  await deliver(td, flag.key, actor, res);
   await syncFlag(td, flag.key, res.rec);
   pushViews(td, res.rec);
   refreshManager();

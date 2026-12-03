@@ -114,7 +114,7 @@
 }
 .burn-loot-manager .window-header { background: rgba(15, 8, 5, 0.65); border: 0; color: #ecdcbb; }
 .burn-loot-manager .window-content { background: none; padding: 14px 18px 18px; color: var(--bl-ink); overflow: hidden; display: flex; flex-direction: column; }
-.blm-list, .blm-side { overflow-y: auto; scrollbar-width: thin; min-height: 0; }
+:where(.burn-loot-manager) .blm-list, :where(.burn-loot-manager) .blm-side { overflow-y: auto; scrollbar-width: thin; min-height: 0; }
 .burn-loot-manager .blm-body { display: flex; align-items: center; gap: 4px; margin: 0 0 4px; padding: 4px 4px 4px 8px; }
 .burn-loot-manager .blm-body:hover { background: rgba(15, 8, 5, 0.3); }
 .burn-loot-manager .blm-body.on { background: rgba(15, 8, 5, 0.55); box-shadow: inset 3px 0 0 var(--bl-line); }
@@ -123,7 +123,7 @@
   flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: auto; height: auto; min-height: 0; margin: 0; padding: 2px;
   text-align: left; background: none; border: 0; border-radius: 0; box-shadow: none; color: inherit; font: inherit; white-space: normal; cursor: pointer;
 }
-.blm-acts { display: flex; flex-direction: column; }
+:where(.burn-loot-manager) .blm-acts { display: flex; flex-direction: column; }
 .burn-loot-manager .blm-acts .blm-ic { width: 24px; height: 24px; }
 .burn-loot-manager .blm-tabs { display: flex; gap: 2px; }
 .burn-loot-manager .blm-tabs button {
@@ -131,33 +131,33 @@
   background: rgba(15, 8, 5, 0.45); border: 0; border-radius: 0; box-shadow: none; cursor: pointer; white-space: nowrap;
 }
 .burn-loot-manager .blm-tabs button.on { color: #f6e3b8; background: #6a4320; }
-.blm-tabs b { font-weight: 700; }
-.blm-hint { margin: 14px 6px; font-size: 17px; font-style: italic; color: var(--bl-mut); }
-.blm-mark { display: flex; gap: 6px; }
+:where(.burn-loot-manager) .blm-tabs b { font-weight: 700; }
+:where(.burn-loot-manager) .blm-hint { margin: 14px 6px; font-size: 17px; font-style: italic; color: var(--bl-mut); }
+:where(.burn-loot-manager) .blm-mark { display: flex; gap: 6px; }
 .burn-loot-manager .blm-mark .blp-btn { flex: 1; padding: 5px 4px; font-size: 16px; }
-.blm-bulk { gap: 12px; }
-.blm-faces { display: flex; flex-wrap: wrap; gap: 10px; overflow-y: auto; align-content: flex-start; }
-.blm-faces figure { width: 96px; margin: 0; text-align: center; font-size: 16px; line-height: 1.1; }
-.blm-faces img { width: 84px; height: 84px; border: 0; object-fit: contain; }
-.blm-bulkbtns { display: flex; flex-wrap: wrap; gap: 8px; }
-.blm-body img { width: 58px; height: 58px; flex: none; border: 0; border-radius: 50%; object-fit: contain; background: radial-gradient(#5a3d28, #1c110a); }
-.blm-body span { display: flex; flex-direction: column; min-width: 0; }
-.blm-body b { font-size: 18px; font-weight: 400; line-height: 1.15; overflow-wrap: anywhere; }
+:where(.burn-loot-manager) .blm-bulk { gap: 12px; }
+:where(.burn-loot-manager) .blm-faces { display: flex; flex-wrap: wrap; gap: 10px; overflow-y: auto; align-content: flex-start; }
+:where(.burn-loot-manager) .blm-faces figure { width: 96px; margin: 0; text-align: center; font-size: 16px; line-height: 1.1; }
+:where(.burn-loot-manager) .blm-faces img { width: 84px; height: 84px; border: 0; object-fit: contain; }
+:where(.burn-loot-manager) .blm-bulkbtns { display: flex; flex-wrap: wrap; gap: 8px; }
+:where(.burn-loot-manager) .blm-body img { width: 58px; height: 58px; flex: none; border: 0; border-radius: 50%; object-fit: contain; background: radial-gradient(#5a3d28, #1c110a); }
+:where(.burn-loot-manager) .blm-body span { display: flex; flex-direction: column; min-width: 0; }
+:where(.burn-loot-manager) .blm-body b { font-size: 18px; font-weight: 400; line-height: 1.15; overflow-wrap: anywhere; }
 .burn-loot-manager small { font-size: 15px; color: var(--bl-mut); line-height: 1.2; }
-.blm-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-.blm-main header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
-.blm-add { display: flex; flex-wrap: wrap; gap: 8px; }
+:where(.burn-loot-manager) .blm-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+:where(.burn-loot-manager) .blm-main header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+:where(.burn-loot-manager) .blm-add { display: flex; flex-wrap: wrap; gap: 8px; }
 .burn-loot-manager h2 { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; margin: 0; border: 0; font: 400 25px "Alegreya", serif; color: #ecdcbb; }
 .burn-loot-manager h3 { margin: 16px 0 6px; border: 0; font: 400 20px "Alegreya", serif; color: #ecdcbb; }
 .burn-loot-manager h3:first-child { margin-top: 0; }
 .burn-loot-manager .blm-main .blp-btn { font-size: 17px; padding: 6px 12px; }
-.blm-items { flex: 1; overflow-y: auto; scrollbar-width: thin; min-height: 0; padding-right: 6px; }
-.blm-ctl { display: flex; align-items: center; gap: 8px; }
-.blm-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 5px 2px; border-bottom: 1px solid rgba(0, 0, 0, 0.42); box-shadow: 0 1px 0 rgba(220, 170, 110, 0.08); }
-.blm-item.off .blm-name, .blm-item.off > img { opacity: 0.45; }
-.blm-item > img { width: 52px; height: 52px; flex: none; border: 0; object-fit: contain; cursor: pointer; filter: drop-shadow(3px 5px 4px rgba(0, 0, 0, 0.8)); }
-.blm-name { flex: 1 1 150px; min-width: 0; display: flex; flex-direction: column; cursor: pointer; }
-.blm-name b { font-size: 19px; font-weight: 400; line-height: 1.15; overflow-wrap: anywhere; }
+:where(.burn-loot-manager) .blm-items { flex: 1; overflow-y: auto; scrollbar-width: thin; min-height: 0; padding-right: 6px; }
+:where(.burn-loot-manager) .blm-ctl { display: flex; align-items: center; gap: 8px; }
+:where(.burn-loot-manager) .blm-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 5px 2px; border-bottom: 1px solid rgba(0, 0, 0, 0.42); box-shadow: 0 1px 0 rgba(220, 170, 110, 0.08); }
+:where(.burn-loot-manager) .blm-item.off .blm-name, :where(.burn-loot-manager) .blm-item.off > img { opacity: 0.45; }
+:where(.burn-loot-manager) .blm-item > img { width: 52px; height: 52px; flex: none; border: 0; object-fit: contain; cursor: pointer; filter: drop-shadow(3px 5px 4px rgba(0, 0, 0, 0.8)); }
+:where(.burn-loot-manager) .blm-name { flex: 1 1 150px; min-width: 0; display: flex; flex-direction: column; cursor: pointer; }
+:where(.burn-loot-manager) .blm-name b { font-size: 19px; font-weight: 400; line-height: 1.15; overflow-wrap: anywhere; }
 .burn-loot-manager input[type="number"], .burn-loot-manager select {
   height: 32px; min-height: 0; padding: 2px 6px; font: 17px "Alegreya", serif; color: #f0e4c6;
   background: rgba(15, 8, 5, 0.6); border: 1px solid rgba(201, 160, 114, 0.4); border-radius: 2px;
@@ -171,67 +171,67 @@
 .burn-loot-manager .blm-ic.on[data-toggle="clue"] { color: var(--bl-clue); }
 .burn-loot-manager .blm-chip { width: 104px; height: 32px; min-height: 0; flex: none; margin: 0; padding: 0; font: 17px "Alegreya", serif; color: #cdbd9d; background: rgba(15, 8, 5, 0.6); border: 0; border-radius: 2px; box-shadow: none; cursor: pointer; }
 .burn-loot-manager .blm-chip.on { background: #6a4320; color: #f6e3b8; }
-.blm-drop { margin-top: 10px; padding: 20px; text-align: center; font-size: 18px; color: var(--bl-mut); border: 1px dashed rgba(201, 160, 114, 0.4); }
-.blm-bar { height: 8px; margin: 2px 0 8px; background: rgba(201, 154, 74, 0.3); box-shadow: 0 0 0 1px #000; }
-.blm-bar i { display: block; height: 100%; background: #c99a4a; }
-.blm-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 17px; }
-.blm-row.off { opacity: 0.4; pointer-events: none; }
-.blm-row label { display: flex; align-items: center; gap: 6px; }
-.blm-row select { flex: 1 1 130px; min-width: 0; }
+:where(.burn-loot-manager) .blm-drop { margin-top: 10px; padding: 20px; text-align: center; font-size: 18px; color: var(--bl-mut); border: 1px dashed rgba(201, 160, 114, 0.4); }
+:where(.burn-loot-manager) .blm-bar { height: 8px; margin: 2px 0 8px; background: rgba(201, 154, 74, 0.3); box-shadow: 0 0 0 1px #000; }
+:where(.burn-loot-manager) .blm-bar i { display: block; height: 100%; background: #c99a4a; }
+:where(.burn-loot-manager) .blm-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 17px; }
+:where(.burn-loot-manager) .blm-row.off { opacity: 0.4; pointer-events: none; }
+:where(.burn-loot-manager) .blm-row label { display: flex; align-items: center; gap: 6px; }
+:where(.burn-loot-manager) .blm-row select { flex: 1 1 130px; min-width: 0; }
 .burn-loot-manager .blm-box { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 18px; cursor: pointer; }
-.blm-reset { margin-top: 20px !important; width: 100% !important; }
-.blm-empty { margin: auto; font-size: 20px; color: var(--bl-mut); }
-.blm-warn { margin: 0 0 10px; padding: 6px 10px; font-size: 16px; background: rgba(220, 120, 40, 0.22); }
+:where(.burn-loot-manager) .blm-reset { margin-top: 20px !important; width: 100% !important; }
+:where(.burn-loot-manager) .blm-empty { margin: auto; font-size: 20px; color: var(--bl-mut); }
+:where(.burn-loot-manager) .blm-warn { margin: 0 0 10px; padding: 6px 10px; font-size: 16px; background: rgba(220, 120, 40, 0.22); }
 
 /* Окно ГМа: под размер. Широкое — три колонки; среднее — список и правая
    колонка целиком; узкое — всё друг под другом. Низкое прокручивается
    колонками, а не каждым кусочком. */
 .burn-loot-main.application { min-width: 360px; min-height: 260px; }
 .burn-loot-main .window-content { container: blm / size; }
-.burn-loot-manager .window-content, .blm-list, .blm-side, .blm-items, .blm-left, .blm-right, .blm-cols, .blm-faces, .blp-grid {
+.burn-loot-manager .window-content, :where(.burn-loot-manager) .blm-list, :where(.burn-loot-manager) .blm-side, :where(.burn-loot-manager) .blm-items, :where(.burn-loot-manager) .blm-left, :where(.burn-loot-manager) .blm-right, :where(.burn-loot-manager) .blm-cols, :where(.burn-loot-manager) .blm-faces, .blp-grid {
   scrollbar-width: thin; scrollbar-color: rgba(201, 160, 114, 0.6) rgba(0, 0, 0, 0.25);
 }
-.blm-cols { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(270px, 25cqw, 320px) minmax(0, 1fr); gap: 22px; }
-.blm-left { display: flex; flex-direction: column; gap: 10px; min-height: 0; min-width: 0; }
-.blm-left .blm-list { flex: 1; }
-.blm-left > :not(.blm-list) { flex: none; }
-.blm-mark { flex-wrap: wrap; }
-.blm-right { min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(240px, 22cqw, 300px); gap: 22px; }
-.blm-right > .blm-bulk, .blm-right > .blm-empty { grid-column: 1 / -1; }
-.blm-sec + .blm-sec { margin-top: 18px; }
-.blm-list { overflow-x: hidden; }
-.blm-group select { width: 100%; margin-top: 2px; }
+:where(.burn-loot-manager) .blm-cols { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(270px, 25cqw, 320px) minmax(0, 1fr); gap: 22px; }
+:where(.burn-loot-manager) .blm-left { display: flex; flex-direction: column; gap: 10px; min-height: 0; min-width: 0; }
+:where(.burn-loot-manager) .blm-left .blm-list { flex: 1; }
+:where(.burn-loot-manager) .blm-left > :not(.blm-list) { flex: none; }
+:where(.burn-loot-manager) .blm-mark { flex-wrap: wrap; }
+:where(.burn-loot-manager) .blm-right { min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(240px, 22cqw, 300px); gap: 22px; }
+:where(.burn-loot-manager) .blm-right > .blm-bulk, :where(.burn-loot-manager) .blm-right > .blm-empty { grid-column: 1 / -1; }
+:where(.burn-loot-manager) .blm-sec + .blm-sec { margin-top: 18px; }
+:where(.burn-loot-manager) .blm-list { overflow-x: hidden; }
+:where(.burn-loot-manager) .blm-group select { width: 100%; margin-top: 2px; }
 
 @container blm (max-width: 1000px) {
-  .blm-right { display: block; overflow-y: auto; padding-right: 6px; }
-  .blm-right .blm-items { overflow: visible; padding-right: 0; }
-  .blm-right .blm-faces { overflow: visible; }
-  .blm-side { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px 26px; margin-top: 20px; overflow: visible; }
-  .blm-sec + .blm-sec { margin-top: 0; }
-  .blm-side > .blm-reset { grid-column: 1 / -1; justify-self: start; width: auto !important; margin-top: 0 !important; }
+  :where(.burn-loot-manager) .blm-right { display: block; overflow-y: auto; padding-right: 6px; }
+  :where(.burn-loot-manager) .blm-right .blm-items { overflow: visible; padding-right: 0; }
+  :where(.burn-loot-manager) .blm-right .blm-faces { overflow: visible; }
+  :where(.burn-loot-manager) .blm-side { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px 26px; margin-top: 20px; overflow: visible; }
+  :where(.burn-loot-manager) .blm-sec + .blm-sec { margin-top: 0; }
+  :where(.burn-loot-manager) .blm-side > .blm-reset { grid-column: 1 / -1; justify-self: start; width: auto !important; margin-top: 0 !important; }
 }
 @container blm (max-width: 1000px) and (max-height: 520px), blm (max-height: 420px) {
-  .blm-left { overflow-y: auto; padding-right: 6px; }
-  .blm-left .blm-list { flex: none; overflow: visible; }
-  .blm-right { display: block; overflow-y: auto; padding-right: 6px; }
-  .blm-right .blm-items { overflow: visible; }
-  .blm-side { overflow: visible; }
+  :where(.burn-loot-manager) .blm-left { overflow-y: auto; padding-right: 6px; }
+  :where(.burn-loot-manager) .blm-left .blm-list { flex: none; overflow: visible; }
+  :where(.burn-loot-manager) .blm-right { display: block; overflow-y: auto; padding-right: 6px; }
+  :where(.burn-loot-manager) .blm-right .blm-items { overflow: visible; }
+  :where(.burn-loot-manager) .blm-side { overflow: visible; }
   .burn-loot-main .blm-warn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
 }
 @container blm (max-width: 620px) {
-  .blm-cols { display: block; overflow-y: auto; padding-right: 6px; }
-  .blm-left, .blm-right { overflow: visible; padding-right: 0; }
-  .blm-left .blm-list { max-height: 230px; overflow-y: auto; flex: none; }
-  .blm-right { margin-top: 18px; padding-top: 16px; border-top: 1px solid rgba(201, 160, 114, 0.35); }
+  :where(.burn-loot-manager) .blm-cols { display: block; overflow-y: auto; padding-right: 6px; }
+  :where(.burn-loot-manager) .blm-left, :where(.burn-loot-manager) .blm-right { overflow: visible; padding-right: 0; }
+  :where(.burn-loot-manager) .blm-left .blm-list { max-height: 230px; overflow-y: auto; flex: none; }
+  :where(.burn-loot-manager) .blm-right { margin-top: 18px; padding-top: 16px; border-top: 1px solid rgba(201, 160, 114, 0.35); }
   .burn-loot-main .blm-warn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
-  .blm-left { gap: 8px; }
+  :where(.burn-loot-manager) .blm-left { gap: 8px; }
   .burn-loot-main .blm-add .blp-btn { flex: 1; }
-  .blm-add { width: 100%; }
+  :where(.burn-loot-manager) .blm-add { width: 100%; }
 }
 @container blm (max-width: 400px) {
   .burn-loot-main .blm-tabs button { font-size: 14px; white-space: normal; }
   .burn-loot-main .blp-btn { white-space: normal; }
-  .blm-ctl { gap: 4px; }
+  :where(.burn-loot-manager) .blm-ctl { gap: 4px; }
   .burn-loot-main .blm-chip { width: 88px; font-size: 16px; }
 }
 

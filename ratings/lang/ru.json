@@ -54,6 +54,7 @@
 
   "session-ratings.Notify.GotVote": "{user} оценил(а) главу на {score}",
   "session-ratings.Notify.VotingOpen": "Голосование открыто — игроки получили окно оценки.",
+  "session-ratings.Notify.KeyMismatch": "Голос не записан: в этом браузере нет ключа, которым зашифрованы прежние голоса главы. Импортируйте ключ через «Ключ шифрования» и попросите игрока проголосовать ещё раз.",
 
   "session-ratings.Card.Header": "Итоги главы #{n}",
   "session-ratings.Card.Votes": "Проголосовало: {n}",

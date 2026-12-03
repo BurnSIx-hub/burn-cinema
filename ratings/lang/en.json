@@ -54,6 +54,7 @@
 
   "session-ratings.Notify.GotVote": "{user} rated the chapter {score}",
   "session-ratings.Notify.VotingOpen": "Voting is open — players received the rating window.",
+  "session-ratings.Notify.KeyMismatch": "Vote not saved: this browser lacks the key that encrypts the chapter's earlier votes. Import the key under “Encryption key” and ask the player to vote again.",
 
   "session-ratings.Card.Header": "Chapter #{n} results",
   "session-ratings.Card.Votes": "Voters: {n}",

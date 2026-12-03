@@ -7,6 +7,7 @@
     "Gone": "It is already gone.",
     "Error": "That failed. Tell the GM: the details are on their screen.",
     "GmError": "Loot: {error}",
+    "GmLost": "Loot: could not return to the body, hand out manually: {list}",
     "StoreError": "Loot: could not read the store (see console).",
     "FlavorSearch": "{skill}: searching ({name})",
     "FlavorHarvest": "{skill}: harvesting ({name})",

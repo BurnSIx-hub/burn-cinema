@@ -129,10 +129,11 @@ async function finish(id) {
       const it = rec?.items.find((x) => x.id === c.itemId && isVisible(rec, x));
       if (!it) return { rec, gone: true };
       it.taken = true;
-      await c.deps.give(actor, [it]);
       all[key] = rec;
       return { rec, items: [it], coins: 0, shares: {} };
     });
+    // Отдаём после записи: сбой выдачи вернёт вещь на тело, а не раздвоит её.
+    if (!res.gone) await c.deps.deliver(c.td, key, actor, res);
     contests.delete(id);
     if (res.gone) emit({ type: "loot.note", key: "Gone" }, [...c.claims.keys()]);
     else if (rounds.length) await card(c, rounds, rolls, actor);

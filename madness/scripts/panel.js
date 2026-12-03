@@ -64,7 +64,9 @@ function emptyDraft(prev = {}) {
     soundVolume: 0.8,
     // Не относятся к видению — переживают создание:
     flashSec: prev.flashSec ?? FLASH_SECONDS,
-    musicSrc: prev.musicSrc ?? ""
+    musicSrc: prev.musicSrc ?? "",
+    // Галка изоляции: null — как у цели; иначе выбор ГМ (переживает перерисовку).
+    musicIsolate: prev.musicIsolate ?? null
   };
 }
 
@@ -238,6 +240,9 @@ export class MadnessPanel extends HandlebarsApplicationMixin(ApplicationV2) {
         case "byActor":
           this.#draft.byActor = el.value === "1";
           return;
+        case "music-isolate":
+          this.#draft.musicIsolate = el.checked;
+          return;
       }
       // Цвета кольца не нужны, когда кольцо снимаем.
       if (el?.dataset?.draft === "lookRing") this.render();
@@ -384,6 +389,7 @@ export class MadnessPanel extends HandlebarsApplicationMixin(ApplicationV2) {
       elsewhereCount: deck.length - here.length,
       allScenes: this.#allScenes,
       music,
+      musicIsolate: d.musicIsolate ?? music.isolate !== false,
       musicOpen: this.#musicOpen,
       musicPresets: getMusicPresets(),
       musicTrackName: music.track?.displayTitle || music.track?.title || "",

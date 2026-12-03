@@ -42,6 +42,8 @@ let _run = null;        // запуск ГМ: трек + момент нажат
 let _spentRun = null;   // этот запуск уже сменила общая музыка — не повторять
 let _sharedTitle = "";  // название общего трека — его и показывает мини-плеер
 let _onChange = null;   // играет ли трек безумия — сообщить движку
+let _track = null;      // payload трека безумия — чтобы повторить его по окончании
+let _watch = null;      // таймер: не кончился ли трек безумия
 
 /** optional: файла может не быть в старой версии Lazy Music (loudness.mjs
  *  появился в 2.14) — тогда молча обходимся без него. */
@@ -122,6 +124,31 @@ function ensurePatched() {
   return _patching;
 }
 
+/**
+ * Трек безумия по окончании начинается заново. У Lazy Music один плеер и
+ * своего повтора нет: раньше после конца трека у цели наступала тишина —
+ * общая музыка с изоляцией к ней не доходит. Конец трека — плеер стоит не
+ * в начале и не на нашей паузе (команды паузы к треку безумия не доходят).
+ */
+function watchEnd() {
+  if (_watch) return;
+  _watch = setInterval(() => {
+    if (!_trackKey || !_track) { clearInterval(_watch); _watch = null; return; }
+    const st = _receiver?.status?.();
+    if (!st?.paused || st.pos < 1 || _receiver._intentionalPause) return;
+    // У YouTube «не играет» — это и буферизация; конец — только состояние ENDED (0).
+    if (st.mode === "yt" && window.YT?.get?.("lazy-music-yt-player")?.getPlayerState?.() !== 0) return;
+    _internal = true;
+    try {
+      _orig.play(payloadFor(_track), { autoplay: true, showBanner: false });
+    } catch (err) {
+      console.warn("burn-cinema | безумие: не удалось повторить трек", err);
+    } finally {
+      _internal = false;
+    }
+  }, 2000);
+}
+
 /** Ключ трека — чтобы повторная синхронизация не перезапускала ту же композицию. */
 function trackKey(t) {
   return t ? `${t.streamUrl ?? ""}|${t.videoId ?? t.id ?? ""}` : null;
@@ -170,10 +197,12 @@ export async function startMadnessMusic(track, { isolate = true, since = null } 
     // showBanner:false — баннер с названием выдал бы подмену.
     _orig.play(payloadFor(track), { autoplay: true, showBanner: false });
     _trackKey = key;
+    _track = track;
     _run = run;
   } finally {
     _internal = false;
   }
+  watchEnd();
   changed();
   return true;
 }
@@ -195,6 +224,7 @@ export async function stopMadnessMusic() {
   }
   _lock = false;
   _trackKey = null;
+  _track = null;
   _run = null;
   changed();
 

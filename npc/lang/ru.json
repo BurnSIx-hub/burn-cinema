@@ -68,6 +68,7 @@
   "NPCCARDS.UploadFailed": "NPC Cards: не удалось загрузить файл — {error}",
   "NPCCARDS.EnterName": "Введите имя NPC",
   "NPCCARDS.CardUpdated": "Карточка «{name}» обновлена!",
+  "NPCCARDS.CardGoneSavedNew": "Карточку «{name}» удалили, пока вы её правили, — сохранена как новая.",
   "NPCCARDS.CardSaved": "Карточка «{name}» сохранена и выбрана для выдачи!",
   "NPCCARDS.DeleteTemplate": "Удалить шаблон",
   "NPCCARDS.BuiltinTag": "встроенный",

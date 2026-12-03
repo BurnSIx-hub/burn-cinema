@@ -20,6 +20,7 @@ const MODULE_ID = "epic-loading-screens";
 // Локализация: строки в lang/ru.json и lang/en.json (ключи ELS.*)
 const L  = (k)    => game.i18n.localize(`ELS.${k}`);
 const LF = (k, d) => game.i18n.format(`ELS.${k}`, d);
+const esc = (s) => foundry.utils.escapeHTML(String(s ?? ""));
 
 // ═══════════════════════════════════════════════════════════════
 //  IN-MEMORY КЭШ настроек
@@ -444,7 +445,7 @@ class ELSSectionsApp extends foundry.applications.api.ApplicationV2 {
                 : `<div class="els-sec-no-img"><i class="fas fa-image"></i></div>`}
             </div>
             <div class="els-sec-info">
-              <div class="els-sec-name">${sec.name || L("Untitled")}</div>
+              <div class="els-sec-name">${esc(sec.name || L("Untitled"))}</div>
               <div class="els-sec-meta">
                 <span><i class="fas fa-images"></i> ${LF("ImagesCount", { n: sec.images?.length ?? 0 })}</span>
                 <span><i class="fas fa-scroll"></i> ${LF("TipsCount", { n: sec.tips?.length ?? 0 })}</span>
@@ -486,7 +487,7 @@ class ELSSectionsApp extends foundry.applications.api.ApplicationV2 {
       const opts  = [
         `<option value="">${L("FirstByDefault")}</option>`,
         ...sections.map(s =>
-          `<option value="${s.id}" ${bound === s.id ? "selected" : ""}>${s.name}</option>`),
+          `<option value="${s.id}" ${bound === s.id ? "selected" : ""}>${esc(s.name)}</option>`),
       ].join("");
       const thumb = sc.thumb
         ? `<img class="els-scene-thumb" src="${sc.thumb}" onerror="this.style.display='none'" />`
@@ -634,12 +635,14 @@ class ELSSectionEditApp extends foundry.applications.api.ApplicationV2 {
   async _renderHTML(context, options) {
     const sec = this._sec();
     if (!sec) return document.createElement("div");
+    // Набранное, но ещё не сохранённое (добавили/убрали картинку) — не терять.
+    const d = this._draft ?? { name: sec.name ?? "", prefix: sec.prefix ?? "", tips: (sec.tips ?? []).join("\n") };
 
     const imgRows = sec.images?.length
       ? sec.images.map((src, i) => `
           <div class="els-img-row" data-index="${i}">
-            <img class="els-img-thumb" src="${src}" onerror="this.style.opacity='0.2'" />
-            <span class="els-img-path" title="${src}">${src}</span>
+            <img class="els-img-thumb" src="${esc(src)}" onerror="this.style.opacity='0.2'" />
+            <span class="els-img-path" title="${esc(src)}">${esc(src)}</span>
             <button type="button" data-action="removeImage" data-index="${i}">
               <i class="fas fa-trash"></i>
             </button>
@@ -651,7 +654,7 @@ class ELSSectionEditApp extends foundry.applications.api.ApplicationV2 {
       <div class="els-config-wrap">
         <section class="els-section">
           <h3><i class="fas fa-tag"></i> ${L("SectionName")}</h3>
-          <input id="els-sec-name" type="text" value="${sec.name ?? ""}" placeholder="${L("SectionNamePlaceholder")}" />
+          <input id="els-sec-name" type="text" value="${esc(d.name)}" placeholder="${L("SectionNamePlaceholder")}" />
         </section>
         <section class="els-section">
           <h3><i class="fas fa-images"></i> ${L("ImagesHeader")}</h3>
@@ -666,9 +669,9 @@ class ELSSectionEditApp extends foundry.applications.api.ApplicationV2 {
           <p class="els-hint">${L("TipsHint")}</p>
           <div class="els-field-row">
             <label>${L("TipPrefixShort")}</label>
-            <input id="els-sec-prefix" type="text" value="${sec.prefix ?? ""}" placeholder="${L("DefaultTipPrefix")}" />
+            <input id="els-sec-prefix" type="text" value="${esc(d.prefix)}" placeholder="${L("DefaultTipPrefix")}" />
           </div>
-          <textarea id="els-sec-tips" rows="7" placeholder="${L("TipsPlaceholder")}">${(sec.tips ?? []).join("\n")}</textarea>
+          <textarea id="els-sec-tips" rows="7" placeholder="${L("TipsPlaceholder")}">${esc(d.tips)}</textarea>
         </section>
         <div class="els-footer">
           <button type="button" data-action="save" class="els-btn-save">
@@ -681,9 +684,21 @@ class ELSSectionEditApp extends foundry.applications.api.ApplicationV2 {
 
   _replaceHTML(result, content, options) { content.replaceChildren(...result.childNodes); }
 
+  /** Запомнить поля формы перед перерисовкой. */
+  _keepDraft() {
+    const root = this.element;
+    if (!root?.querySelector("#els-sec-name")) return;
+    this._draft = {
+      name:   root.querySelector("#els-sec-name").value,
+      prefix: root.querySelector("#els-sec-prefix")?.value ?? "",
+      tips:   root.querySelector("#els-sec-tips")?.value ?? "",
+    };
+  }
+
   static async _onAddImage(e, t) {
     const app = this;
-    new FilePicker({
+    const FP = foundry.applications.apps.FilePicker.implementation;
+    new FP({
       type: "image", current: "",
       callback: async (path) => {
         if (!path) return;
@@ -693,6 +708,7 @@ class ELSSectionEditApp extends foundry.applications.api.ApplicationV2 {
         if (sec.images?.includes(path)) { ui.notifications.warn(L("AlreadyAdded")); return; }
         (sec.images ??= []).push(path);
         await saveSections(sections);
+        app._keepDraft();
         app.render({ force: true });
       },
     }).render(true);
@@ -704,6 +720,7 @@ class ELSSectionEditApp extends foundry.applications.api.ApplicationV2 {
     if (!sec) return;
     sec.images.splice(Number(t.dataset.index), 1);
     await saveSections(sections);
+    this._keepDraft();
     this.render({ force: true });
   }
 

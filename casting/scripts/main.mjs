@@ -162,7 +162,7 @@ async function handleUserUpdate(user, changes) {
 
   // Clear the flag so future requests with same content still trigger updates
   try {
-    await user.update({ [`flags.${MODULE_ID}.-=${REQUEST_FLAG}`]: null }); // raw unset
+    await user.update({ [`flags.${MODULE_ID}.${REQUEST_FLAG}`]: foundry.data.operators.ForcedDeletion.create() });
   } catch (e) { /* the user may not be GM-updatable in some edge cases */ }
 }
 

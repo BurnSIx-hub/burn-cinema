@@ -68,6 +68,7 @@
   "NPCCARDS.UploadFailed": "NPC Cards: failed to upload file — {error}",
   "NPCCARDS.EnterName": "Enter an NPC name",
   "NPCCARDS.CardUpdated": "Card \"{name}\" updated!",
+  "NPCCARDS.CardGoneSavedNew": "Card \"{name}\" was deleted while you edited it — saved as a new card.",
   "NPCCARDS.CardSaved": "Card \"{name}\" saved and selected for giving!",
   "NPCCARDS.DeleteTemplate": "Delete template",
   "NPCCARDS.BuiltinTag": "built-in",

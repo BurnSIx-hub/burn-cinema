@@ -742,20 +742,23 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
         descFontSize: _descFontSize,
       };
       const cards = getAllCards();
-      if (this._editingCardId) {
-        const idx = cards.findIndex(c => c.id === this._editingCardId);
-        if (idx !== -1) {
-          cards[idx] = { ...cards[idx], ...cardData };
-          await saveAllCards(cards);
-        }
+      // Карточку могли удалить, пока её правили, — тогда сохраняем как новую,
+      // а не сообщаем об успехе, потеряв правку.
+      const idx = this._editingCardId ? cards.findIndex(c => c.id === this._editingCardId) : -1;
+      if (idx !== -1) {
+        cards[idx] = { ...cards[idx], ...cardData };
+        await saveAllCards(cards);
         this._editingCardId = null;
         ui.notifications.info(LF("CardUpdated", { name: esc(name) }));
       } else {
+        const gone = !!this._editingCardId;
+        this._editingCardId = null;
         const cardId = "card_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6);
         cards.push({ id: cardId, ...cardData, createdAt: Date.now() });
         await saveAllCards(cards);
         this._selectedCardId = cardId;
-        ui.notifications.info(LF("CardSaved", { name: esc(name) }));
+        if (gone) ui.notifications.warn(LF("CardGoneSavedNew", { name: esc(name) }));
+        else ui.notifications.info(LF("CardSaved", { name: esc(name) }));
       }
       this.render();
     });

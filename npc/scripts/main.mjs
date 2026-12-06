@@ -1,18 +1,27 @@
 /**
  * NPC Cards — Foundry VTT Module
  * Коллекционные карточки NPC для игроков
+ *
+ * У ГМа — «Картотека» (папки, поиск, кто чем владеет, выдать и забрать)
+ * и «Мастерская» (правка карточки). У игрока — его коллекция.
  */
+
+import {
+  loadBase, isLoaded, baseCards, baseFolders, mutateBase,
+  publishedFrom, prunePlayerCards, cardsInFolder,
+} from "./store.mjs";
+import { showReveal, showInspect } from "./fx.mjs";
 
 const MODULE_ID = "npc-cards";
 const SOCKET_EVENT = "module.burn-cinema"; // единый канал контейнера
 
 const esc = s => String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 
-// ── Card templates ────────────────────────────────────────────────────────────
-
 // Локализация: строки в lang/ru.json и lang/en.json (ключи NPCCARDS.*)
 const L  = (k)    => game.i18n.localize(`NPCCARDS.${k}`);
 const LF = (k, d) => game.i18n.format(`NPCCARDS.${k}`, d);
+
+// ── Card templates ────────────────────────────────────────────────────────────
 
 // label встроенных шаблонов локализуется в getTemplates() (при загрузке модуля i18n ещё не готов)
 const DEFAULT_TEMPLATES = {
@@ -21,7 +30,17 @@ const DEFAULT_TEMPLATES = {
   silver:    { id: "silver",    file: "assets/cards/card-silver.png",    builtin: true },
   divine:    { id: "divine",    file: "assets/cards/card-divine.png",    builtin: true },
   map:       { id: "map",       file: "assets/cards/card-map.png",       builtin: true },
+  reliefGold:   { id: "reliefGold",   file: "assets/cards/relief/base-gold.webp",   builtin: true, relief: "gold" },
+  reliefSilver: { id: "reliefSilver", file: "assets/cards/relief/base-silver.webp", builtin: true, relief: "silver" },
+  reliefBronze: { id: "reliefBronze", file: "assets/cards/relief/base-bronze.webp", builtin: true, relief: "bronze" },
+  reliefDark:   { id: "reliefDark",   file: "assets/cards/relief/base-dark.webp",   builtin: true, relief: "dark" },
 };
+
+/** Шаблон новой карточки. */
+const NEW_CARD_TEMPLATE = "reliefGold";
+
+/** Светлые рамки: подпись на них тёмная («Как у рамки»). */
+const DARK_INK_TEMPLATES = new Set(["silver", "divine", "map"]);
 
 function getCustomTemplates() {
   try { return JSON.parse(getSetting("customTemplates") || "[]"); }
@@ -86,63 +105,218 @@ function setSetting(key, value) {
   return game.settings.set(MODULE_ID, key, value);
 }
 
-/** All cards database (stored as world setting, GM only writes) */
-function getAllCards() {
+const randomId = (prefix) => prefix + "_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6);
+
+/**
+ * Выданные карточки — общая настройка мира, её получает каждый клиент.
+ * Полная база (с невыданными) — только у ГМа, в файле (см. store.mjs).
+ */
+function getPublishedCards() {
   try { return JSON.parse(getSetting("allCards") || "[]"); }
   catch { return []; }
 }
 
+function getAllPlayerCards() {
+  try {
+    const data = JSON.parse(getSetting("playerCards") || "{}");
+    return data && typeof data === "object" && !Array.isArray(data) ? data : {};
+  } catch { return {}; }
+}
+
+/** У ГМа — вся база, у игрока — только выданные. */
+function getAllCards() {
+  return game.user.isGM && isLoaded() ? baseCards() : getPublishedCards();
+}
+
+const otherGMs = () => game.users.filter(u => u.isGM && u.active && u.id !== game.user.id).map(u => u.id);
+const notifyGMs = () => {
+  const ids = otherGMs();
+  if (ids.length) game.socket.emit(SOCKET_EVENT, { type: "npc.storeChanged" }, { recipients: ids });
+};
+
+/** Изменить базу ГМа и привести общую настройку в соответствие. */
+async function changeBase(fn) {
+  const result = await mutateBase(getPublishedCards, fn, notifyGMs);
+  await syncPublished();
+  return result;
+}
+
+/** Папки и раскладка по ним видны только ГМу — общую настройку не трогаем. */
+function changeFolders(fn) {
+  return mutateBase(getPublishedCards, fn, notifyGMs);
+}
+
+/**
+ * В общей настройке — ровно те карточки, что есть у игроков (данные из базы).
+ * Заодно из коллекций уходят удалённые карточки и удалённые игроки.
+ */
+async function syncPublished() {
+  if (!game.user.isGM || !isLoaded()) return;
+  // Перечитать базу: её мог поменять другой ГМ, а устаревшая копия сняла бы
+  // с игроков его свежие карточки
+  await loadBase(getPublishedCards, { force: true });
+  const base = baseCards();
+  const pruned = prunePlayerCards(getAllPlayerCards(), base.map(c => c.id), game.users.map(u => u.id));
+  if (pruned) await setSetting("playerCards", JSON.stringify(pruned));
+  const published = getPublishedCards();
+  const next = publishedFrom(base, getAllPlayerCards());
+  if (JSON.stringify(next) !== JSON.stringify(published)) await setSetting("allCards", JSON.stringify(next));
+}
+
+async function ensureBase() {
+  if (!game.user.isGM) return true;
+  try { await loadBase(getPublishedCards); return true; }
+  catch (err) {
+    console.error("[NPC Cards] база карточек", err);
+    ui.notifications.error(LF("BaseLoadFailed", { error: err.message }));
+    return false;
+  }
+}
+
 /** Cards owned by a specific user */
 function getPlayerCards(userId) {
-  try {
-    const raw = getSetting("playerCards") || "{}";
-    const data = JSON.parse(raw);
-    return data[userId] || [];
-  } catch { return []; }
+  const ids = getAllPlayerCards()[userId];
+  return Array.isArray(ids) ? ids : [];
 }
 
-async function saveAllCards(cards) {
-  await setSetting("allCards", JSON.stringify(cards));
-}
-
-async function giveCardToPlayer(cardId, userId) {
-  const raw = getSetting("playerCards") || "{}";
-  const data = JSON.parse(raw);
-  if (!data[userId]) data[userId] = [];
-  if (!data[userId].includes(cardId)) {
-    data[userId].push(cardId);
-    await setSetting("playerCards", JSON.stringify(data));
-  }
-}
-
-async function giveCardToAll(cardId) {
-  const raw = getSetting("playerCards") || "{}";
-  const data = JSON.parse(raw);
-  for (const u of game.users) {
-    if (u.isGM) continue;
-    if (!data[u.id]) data[u.id] = [];
-    if (!data[u.id].includes(cardId)) data[u.id].push(cardId);
+/**
+ * Выдать карточку игрокам или забрать у них. Дата выдачи пишется в базу ГМа
+ * (её видит только ГМ), порядок в коллекции — порядок получения.
+ */
+async function setHolders(cardId, userIds, give) {
+  const data = getAllPlayerCards();
+  for (const uid of userIds) {
+    let ids = Array.isArray(data[uid]) ? [...data[uid]] : [];
+    if (give) { if (!ids.includes(cardId)) ids.push(cardId); }
+    else ids = ids.filter(id => id !== cardId);
+    if (ids.length) data[uid] = ids; else delete data[uid];
   }
   await setSetting("playerCards", JSON.stringify(data));
+  await mutateBase(getPublishedCards, cards => {
+    const c = cards.find(x => x.id === cardId);
+    if (!c) return;
+    const at = { ...(c.givenAt ?? {}) };
+    for (const uid of userIds) {
+      if (give) at[uid] ??= Date.now();
+      else delete at[uid];
+    }
+    c.givenAt = at;
+  }, notifyGMs);
+  await syncPublished();
 }
+
+const playersOf = () => game.users.filter(u => !u.isGM);
+const userColor = (u) => u.color?.css ?? String(u.color ?? "#888");
+const charName = (u) => u.character?.name || u.name;
+
+/** Картинка токена персонажа игрока (для значков на карточках). */
+function userToken(u) {
+  const t = u.character?.prototypeToken;
+  const tex = t?.texture?.src;
+  return (tex && !tex.includes("*") ? tex : null) || t?.ring?.subject?.texture || u.character?.img || u.avatar || null;
+}
+
+/** Subject персонажа игрока (для плиток «у кого есть»). */
+function userSubject(u) {
+  const t = u.character?.prototypeToken;
+  const tex = t?.texture?.src;
+  return t?.ring?.subject?.texture || u.character?.img || (tex && !tex.includes("*") ? tex : null) || u.avatar || null;
+}
+
+/**
+ * Обрезка прозрачных полей: у токенов и subject фигура занимает малую часть
+ * холста, и в маленьком значке её не разглядеть. "head" — квадрат вокруг
+ * головы (верхняя половина фигуры по центру масс её верхней части): для
+ * значков-кружков. Результат кешируется.
+ */
+const _thumbs = new Map();
+const _thumbsDone = new Map();
+function trimmedThumb(src, mode = "full", size = 240) {
+  if (!src) return Promise.resolve(null);
+  const key = mode + "|" + src;
+  if (!_thumbs.has(key)) _thumbs.set(key, new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const k = Math.min(1, 512 / Math.max(img.naturalWidth, img.naturalHeight));
+        const w = Math.max(1, Math.round(img.naturalWidth * k));
+        const h = Math.max(1, Math.round(img.naturalHeight * k));
+        const c = document.createElement("canvas");
+        c.width = w; c.height = h;
+        const ctx = c.getContext("2d", { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0, w, h);
+        const d = ctx.getImageData(0, 0, w, h).data;
+        let x0 = w, y0 = h, x1 = -1, y1 = -1;
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          if (d[(y * w + x) * 4 + 3] > 24) {
+            if (x < x0) x0 = x; if (x > x1) x1 = x;
+            if (y < y0) y0 = y; if (y > y1) y1 = y;
+          }
+        }
+        if (x1 < 0) return resolve(src);
+        let sx = x0, sy = y0, bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+        if (mode === "head") {
+          const side = Math.max(1, Math.min(bw, Math.round(bh * 0.5)));
+          let sum = 0, n = 0;
+          for (let y = y0; y < y0 + side; y++) for (let x = x0; x <= x1; x++) {
+            if (d[(y * w + x) * 4 + 3] > 24) { sum += x; n++; }
+          }
+          const cx = n ? sum / n : (x0 + x1) / 2;
+          sx = Math.round(Math.max(x0, Math.min(cx - side / 2, x1 + 1 - side)));
+          bw = bh = side;
+        }
+        const kk = Math.min(1, size / Math.max(bw, bh));
+        const o = document.createElement("canvas");
+        o.width = Math.max(1, Math.round(bw * kk));
+        o.height = Math.max(1, Math.round(bh * kk));
+        o.getContext("2d").drawImage(c, sx, sy, bw, bh, 0, 0, o.width, o.height);
+        resolve(o.toDataURL("image/webp"));
+      } catch { resolve(src); } // чужой сервер без CORS — показываем как есть
+    };
+    img.onerror = () => resolve(null);
+    img.src = src;
+  }).then(url => { _thumbsDone.set(key, url); return url; }));
+  return _thumbs.get(key);
+}
+
+/** <img> фигуры игрока: обрезанная копия подставится, как будет готова. */
+function figImg(src, title = "", style = "", mode = "full") {
+  const done = src ? _thumbsDone.get(mode + "|" + src) : null;
+  return '<img class="npc-fig" alt="" data-fig="' + esc(src ?? "") + '" data-mode="' + mode + '"' + (done ? ' src="' + esc(done) + '"' : "")
+    + (title ? ' title="' + esc(title) + '"' : "") + (style ? ' style="' + esc(style) + '"' : "") + ">";
+}
+
+function hydrateFigures(root) {
+  root.querySelectorAll("img.npc-fig[data-fig]").forEach(img => {
+    if (img.getAttribute("src")) return;
+    const src = img.dataset.fig;
+    if (!src) { img.classList.add("none"); return; }
+    trimmedThumb(src, img.dataset.mode || "full").then(url => { if (url) img.src = url; else img.classList.add("none"); });
+  });
+}
+
+const fmtDate = (ts) => new Date(ts).toLocaleDateString(game.i18n.lang, { day: "numeric", month: "short" });
 
 // ── Card HTML builder ─────────────────────────────────────────────────────────
 
-function buildCardHTML(card, { showDelete = false, showEdit = false } = {}) {
+function buildCardHTML(card) {
   const templates = getTemplates();
   const tmpl = templates[card.template] || templates.arcane || Object.values(templates)[0];
+  if (tmpl.relief) return buildReliefHTML(card, tmpl);
   const frameSrc = tmplSrc(tmpl);
+  const tone = (card.textTone === "light" || card.textTone === "dark")
+    ? card.textTone
+    : (DARK_INK_TEMPLATES.has(tmpl.id) ? "dark" : "light");
 
   const textStyle = (card.textOffsetX || card.textOffsetY)
     ? 'style="left:calc(var(--npc-text-left,10%) + ' + (card.textOffsetX||0) + 'px);top:calc(var(--npc-text-top,77%) + ' + (card.textOffsetY||0) + 'px);"'
     : "";
 
-  const imgStyle = (card.imgOffsetX || card.imgOffsetY || card.imgScale)
-    ? 'style="left:' + (card.imgOffsetX||0) + 'px;top:' + (card.imgOffsetY||0) + 'px;width:' + (card.imgScale||100) + '%;height:auto;min-height:100%;"'
-    : "";
+  // Та же раскладка, что в Мастерской: сдвиг и масштаб от середины верха
+  const imgStyle = 'style="' + artImgStyle(card) + '"';
 
   const artInner = card.image
-    ? '<img src="' + esc(card.image) + '" alt="' + esc(card.name) + '" loading="lazy" ' + imgStyle + '>'
+    ? '<img src="' + esc(card.image) + '" alt="' + esc(card.name) + '" loading="lazy" draggable="false" ' + imgStyle + '>'
     : "";
 
   const nameSizeStyle = card.nameFontSize ? ' style="font-size:' + card.nameFontSize + 'px;"' : "";
@@ -152,754 +326,1009 @@ function buildCardHTML(card, { showDelete = false, showEdit = false } = {}) {
     ? '<div class="npc-card-desc"' + descSizeStyle + '>' + esc(card.desc) + '</div>'
     : "";
 
-  const deleteBtn = showDelete
-    ? '<button class="npc-card-delete" title="' + L("Delete") + '">✕</button>'
-    : "";
-
-  const editBtn = showEdit
-    ? '<button class="npc-card-edit" data-card-id="' + esc(card.id) + '" title="' + L("Edit") + '">✎</button>'
-    : "";
-
-  return '<div class="npc-card" data-card-id="' + esc(card.id) + '" data-template="' + esc(card.template) + '">'
-    + '<img class="npc-card-frame" src="' + frameSrc + '" alt="">'
+  return '<div class="npc-card" data-card-id="' + esc(card.id) + '" data-template="' + esc(card.template) + '" data-tone="' + tone + '">'
+    + '<img class="npc-card-frame" src="' + esc(frameSrc) + '" alt="" draggable="false">'
     + '<div class="npc-card-art">' + artInner + '</div>'
     + '<div class="npc-card-text" ' + textStyle + '>'
     + '<div class="npc-card-name"' + nameSizeStyle + '>' + esc(card.name) + '</div>'
     + descHTML
     + '</div>'
     + '<div class="npc-card-shine"></div>'
-    + editBtn
-    + deleteBtn
     + '</div>';
 }
 
-// ── Reveal Animation ──────────────────────────────────────────────────────────
+/**
+ * Объёмная карточка (рамки из Blender). Слои стоят на разной глубине:
+ * рубашка сзади, фон окна, арт, рамка (пять рендеров с разным светом —
+ * при наклоне они сменяют друг друга), подпись, блик. Арт лежит в слое
+ * «выхода»: всё, что выше начала арки окна, рисуется поверх рамки.
+ * Окно арта того же размера, что у плоских рамок, — сдвиги и масштаб арта совпадают.
+ */
+function buildReliefHTML(card, tmpl) {
+  const m = tmpl.relief;
+  const R = (f) => modPath("assets/cards/relief/" + f);
+  const imgStyle = 'style="' + artImgStyle(card) + '"';
+  const artInner = card.image
+    ? '<img src="' + esc(card.image) + '" alt="' + esc(card.name) + '" loading="lazy" draggable="false" ' + imgStyle + '>'
+    : "";
+  const textStyle = (card.textOffsetX || card.textOffsetY)
+    ? 'style="left:calc(var(--npc-text-left,10%) + ' + (card.textOffsetX||0) + 'px);top:calc(var(--npc-text-top,77%) + ' + (card.textOffsetY||0) + 'px);"'
+    : "";
+  const nameSizeStyle = card.nameFontSize ? ' style="font-size:' + card.nameFontSize + 'px;"' : "";
+  const descSizeStyle = card.descFontSize ? ' style="font-size:' + card.descFontSize + 'px;"' : "";
+  const descHTML = card.desc ? '<div class="npc-card-desc"' + descSizeStyle + '>' + esc(card.desc) + '</div>' : "";
+  const light = ["c", "l", "r", "u", "d"].map(k => '<img class="npc-rl-l' + k + '" src="' + R("frame-" + m + "-" + k + ".webp") + '" alt="" draggable="false">').join("");
+  return '<div class="npc-card npc-relief" data-card-id="' + esc(card.id) + '" data-template="' + esc(card.template) + '" data-tone="light" data-metal="' + m + '"' + (card.foil ? ' data-foil="1"' : "")
+    + '>'
+    + '<div class="npc-rl-tilt">'
+    + '<img class="npc-rl-back" src="' + R("back-" + m + ".webp") + '" alt="" draggable="false">'
+    + '<div class="npc-rl-edge" style="--z:-1px"></div><div class="npc-rl-edge" style="--z:-2px"></div><div class="npc-rl-edge" style="--z:-3px"></div>'
+    + '<img class="npc-rl-base" src="' + R("base-" + m + ".webp") + '" alt="" draggable="false">'
+    + '<div class="npc-rl-frame">' + light + '<div class="npc-rl-foil"></div></div>'
+    + '<div class="npc-rl-fig"><div class="npc-card-art">' + artInner + '</div></div>'
+    + '<div class="npc-rl-fade"></div>'
+    + '<div class="npc-card-text" ' + textStyle + '>'
+    + '<div class="npc-card-name"' + nameSizeStyle + '>' + esc(card.name) + '</div>'
+    + descHTML
+    + '</div>'
+    + '<div class="npc-rl-glare"></div>'
+    + '<div class="npc-card-shine"></div>'
+    + '</div></div>';
+}
 
-function showCardReveal(card) {
-  document.getElementById("npc-card-reveal-overlay")?.remove();
-
-  // Hide the collection window behind reveal
-  const appEl = [...document.querySelectorAll(".application, .app")]
-    .find(el => el.id?.includes("npc-cards"));
-  if (appEl) appEl.style.visibility = "hidden";
-
-  const overlay = document.createElement("div");
-  overlay.id = "npc-card-reveal-overlay";
-  overlay.innerHTML = `
-    <div class="npc-reveal-backdrop"></div>
-    <div class="npc-reveal-rays"></div>
-    <div class="npc-reveal-particles" id="npc-particles"></div>
-    <div class="npc-reveal-card-wrap" id="npc-reveal-card">
-      ${buildCardHTML(card)}
-    </div>
-    <div class="npc-reveal-hint">${L("RevealHint")}</div>
-  `;
-  document.body.appendChild(overlay);
-
-  requestAnimationFrame(() => {
-    overlay.classList.add("active");
-    overlay.querySelector(".npc-reveal-backdrop").style.opacity = "1";
-    overlay.querySelector(".npc-reveal-rays").style.opacity = "1";
-    spawnParticles(overlay.querySelector("#npc-particles"));
-    setTimeout(() => {
-      overlay.querySelector("#npc-reveal-card").classList.add("shown");
-    }, 300);
+/** Наклон объёмных карточек за мышью — один слушатель на весь документ. */
+let _tiltCard = null, _tiltFrame = 0;
+function setTilt(el, nx, ny) {
+  const s = el.style;
+  s.setProperty("--ry", (nx * 14).toFixed(2) + "deg");
+  s.setProperty("--rx", (-ny * 14).toFixed(2) + "deg");
+  s.setProperty("--wl", Math.max(0, -nx * 1.3).toFixed(3));
+  s.setProperty("--wr", Math.max(0, nx * 1.3).toFixed(3));
+  s.setProperty("--wu", Math.max(0, -ny * 1.3).toFixed(3));
+  s.setProperty("--wd", Math.max(0, ny * 1.3).toFixed(3));
+  s.setProperty("--gx", (50 + nx * 45).toFixed(1) + "%");
+  s.setProperty("--gy", (45 + ny * 45).toFixed(1) + "%");
+}
+function onTiltMove(e) {
+  const el = e.target?.closest?.(".npc-relief");
+  // В Мастерской карточку двигают мышью — там она стоит ровно
+  // В показе и осмотре наклоном правит fx.mjs
+  const card = el && !el.closest(".npc-stage, .npc-rv, .npc-ins") ? el : null;
+  if (_tiltCard && _tiltCard !== card) { setTilt(_tiltCard, 0, 0); _tiltCard = null; }
+  if (!card) return;
+  _tiltCard = card;
+  if (_tiltFrame) return;
+  const { clientX, clientY } = e;
+  _tiltFrame = requestAnimationFrame(() => {
+    _tiltFrame = 0;
+    if (!card.isConnected) return;
+    const r = card.getBoundingClientRect();
+    const nx = Math.max(-1, Math.min(1, (clientX - r.left) / r.width * 2 - 1));
+    const ny = Math.max(-1, Math.min(1, (clientY - r.top) / r.height * 2 - 1));
+    setTilt(card, nx, ny);
   });
+}
 
-  // Alt + wheel zoom
-  let _scale = 1;
-  overlay.addEventListener("wheel", (e) => {
-    if (!e.altKey) return;
-    e.preventDefault();
-    _scale = Math.min(2.5, Math.max(0.5, _scale - e.deltaY * 0.001));
-    const wrap = overlay.querySelector("#npc-reveal-card");
-    wrap.style.transform = `scale(${_scale}) rotateY(0deg)`;
-  }, { passive: false });
+/** Карточка в рамке нужного размера: сама она всегда 300×384, размер — масштабом. */
+function cardBox(card, scale) {
+  const style = scale ? ' style="--s:' + scale + '"' : "";
+  return '<div class="npc-box"' + style + '><div class="npc-box-in">' + buildCardHTML(card) + '</div></div>';
+}
 
-  const closeReveal = () => {
-    overlay.style.transition = "opacity 0.4s";
-    overlay.style.opacity = "0";
-    setTimeout(() => {
-      overlay.remove();
-      // Restore app window
-      if (appEl) appEl.style.visibility = "";
-    }, 400);
+/** Стиль картинки арта — один для Мастерской, коллекции и показа. */
+function artImgStyle(card) {
+  const n = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
+  const scale = n(card.imgScale, 100) / 100 || 1;
+  return "left:" + n(card.imgOffsetX) + "px;top:" + n(card.imgOffsetY) + "px;transform:scale(" + scale + ");";
+}
+
+// ── Показ и осмотр (scripts/fx.mjs) ───────────────────────────────────────────
+
+/** Что нужно показу и осмотру: лицо карточки, рубашка и оборот её металла. */
+function fxOpts(card) {
+  const templates = getTemplates();
+  const tmpl = templates[card.template] || templates.arcane || Object.values(templates)[0];
+  const metal = tmpl?.relief || "gold";
+  return {
+    html: buildCardHTML(card),
+    metal,
+    back: modPath("assets/cards/relief/back-" + metal + ".webp"),
+    info: modPath("assets/cards/relief/info-" + metal + ".webp"),
+    labels: { revealHint: L("RevealHint"), inspectHint: L("InspectHint"), loreEmpty: L("LoreEmpty") },
   };
-
-  overlay.addEventListener("click", (e) => {
-    if (e.target.closest(".npc-reveal-card-wrap")) return;
-    closeReveal();
-  });
 }
 
-function spawnParticles(container) {
-  const colors = ["#c9a84c", "#f0d080", "#ffffff", "#a0c0ff", "#ffd0ff"];
-  for (let i = 0; i < 40; i++) {
-    setTimeout(() => {
-      const p = document.createElement("div");
-      p.className = "npc-particle";
-      const angle = Math.random() * 360;
-      const dist = 100 + Math.random() * 300;
-      const px = Math.cos(angle * Math.PI / 180) * dist;
-      const py = Math.sin(angle * Math.PI / 180) * dist;
-      p.style.cssText = `
-        left: ${45 + Math.random() * 10}%;
-        top: ${45 + Math.random() * 10}%;
-        --px: ${px}px;
-        --py: ${py}px;
-        background: ${colors[Math.floor(Math.random() * colors.length)]};
-        width: ${2 + Math.random() * 6}px;
-        height: ${2 + Math.random() * 6}px;
-        animation-delay: ${Math.random() * 0.5}s;
-        animation-duration: ${0.8 + Math.random() * 1.2}s;
-      `;
-      container.appendChild(p);
-    }, i * 20);
-  }
+/** Игрок получил карточку. */
+function showCardReveal(card) {
+  showReveal(card, fxOpts(card));
 }
 
-// ── Collection Window ─────────────────────────────────────────────────────────
+/** Игрок рассматривает карточку из коллекции; info — сразу оборотом с текстом ГМа. */
+function inspectCard(card, info) {
+  showInspect(card, info, fxOpts(card));
+}
+
+// ── Окно ─────────────────────────────────────────────────────────────────────
+
+/** Масштаб карточки в Мастерской. */
+const STAGE_SCALE = 1.2;
+/** Масштаб карточки в сетке картотеки. */
+const DECK_SCALE = 0.5;
+
+/** Предел текста «об этом персонаже» на обороте. */
+const LORE_MAX = 2000;
+
+const DRAFT_DEFAULTS = {
+  name: "", desc: "", lore: "", template: NEW_CARD_TEMPLATE, image: "", folder: "", textTone: "auto", foil: false,
+  textOffsetX: 0, textOffsetY: 0, imgOffsetX: 0, imgOffsetY: 0, imgScale: 100,
+  nameFontSize: 14, descFontSize: 10,
+};
 
 class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
   static DEFAULT_OPTIONS = {
     id: "npc-cards-app",
     window: { title: "NPCCARDS.Title", resizable: true },
-    position: { width: 1100, height: 800 },
+    position: { width: 1140, height: 780 },
     classes: ["npc-cards"],
   };
 
-  _activeTab = "my";
+  constructor(options = {}) {
+    const gm = game.user.isGM;
+    super(foundry.utils.mergeObject({
+      window: { title: gm ? "NPCCARDS.TitleGM" : "NPCCARDS.TitlePlayer" },
+      position: gm ? { width: 1140, height: 780 } : { width: 960, height: 740 },
+    }, options));
+  }
+
+  _view = "deck";        // ГМ: "deck" — картотека, "edit" — Мастерская
+  _folder = "all";       // "all", "none" или id папки
+  _filter = "all";       // "all", "given", "hidden"
+  _search = "";
   _selectedCardId = null;
-  _editingCardId = null;
+  _draft = null;         // карточка в Мастерской (несохранённая правка)
+  _dragId = null;
 
   async _renderHTML() {
     const div = document.createElement("div");
+    div.className = "npc-root";
     div.innerHTML = await this._buildHTML();
     return div;
   }
 
   _replaceHTML(result, content) {
+    // Сохранить прокрутку списков: выбор карточки перерисовывает окно
+    const scroll = {};
+    content.querySelectorAll("[data-scroll]").forEach(s => { scroll[s.dataset.scroll] = s.scrollTop; });
     content.innerHTML = "";
     content.appendChild(result);
+    content.querySelectorAll("[data-scroll]").forEach(s => {
+      if (scroll[s.dataset.scroll] != null) s.scrollTop = scroll[s.dataset.scroll];
+    });
+    hydrateFigures(content);
     this._activateListeners(content);
   }
 
   async _buildHTML() {
-    const isGM = game.user.isGM;
-    const allCards = getAllCards();
-    const myCardIds = getPlayerCards(game.user.id);
-    const myCards = allCards.filter(c => myCardIds.includes(c.id));
+    if (!game.user.isGM) return this._buildPlayer();
+    await ensureBase();
+    return this._view === "edit" ? this._buildWorkshop() : this._buildDeck();
+  }
 
-    // Players must never browse cards they have not received.
-    if (!isGM && this._activeTab !== "my") this._activeTab = "my";
+  _onClose(options) {
+    super._onClose?.(options);
+    // Игрок: всё, что было в коллекции при закрытии, больше не «новое»
+    if (!game.user.isGM) markSeen(getPlayerCards(game.user.id));
+  }
 
-    const myActive = this._activeTab === "my" ? " active" : "";
-    const allActive = this._activeTab === "all" ? " active" : "";
-    const gmActive = this._activeTab === "gm" ? " active" : "";
+  // ── Шапка ГМа ──
 
-    let tabs = '<div class="npc-cards-tabs">';
-    tabs += '<button class="npc-tab-btn' + myActive + '" data-tab="my">' + game.i18n.localize("NPCCARDS.MyCollection") + ' (' + myCards.length + ')</button>';
-    if (isGM) {
-      tabs += '<button class="npc-tab-btn' + allActive + '" data-tab="all">' + game.i18n.localize("NPCCARDS.AllCards") + ' (' + allCards.length + ')</button>';
-      tabs += '<button class="npc-tab-btn' + gmActive + '" data-tab="gm">✦ ' + game.i18n.localize("NPCCARDS.GMPanel") + '</button>';
-    }
-    tabs += '</div>';
+  _segment(count) {
+    const on = v => this._view === v ? " on" : "";
+    return '<div class="npc-seg">'
+      + '<button type="button" data-view="deck" class="' + on("deck") + '">' + L("Deck") + ' · ' + count + '</button>'
+      + '<button type="button" data-view="edit" class="' + on("edit") + '">' + L("Workshop") + '</button>'
+      + '</div>';
+  }
 
-    const searchBar = '<div class="npc-search-wrap">'
-      + '<input type="text" id="npc-search" class="npc-search-input" placeholder="' + L("SearchPlaceholder") + '">'
+  // ── Картотека ──
+
+  _buildDeck() {
+    const cards = getAllCards();
+    const folders = baseFolders().sort((a, b) => a.name.localeCompare(b.name, game.i18n.lang));
+    if (!["all", "none"].includes(this._folder) && !folders.some(f => f.id === this._folder)) this._folder = "all";
+    if (this._selectedCardId && !cards.some(c => c.id === this._selectedCardId)) this._selectedCardId = null;
+
+    const players = playersOf();
+    const pc = getAllPlayerCards();
+    const holders = id => players.filter(u => Array.isArray(pc[u.id]) && pc[u.id].includes(id));
+
+    const inFolder = cardsInFolder(cards, folders, this._folder);
+    const givenCount = inFolder.filter(c => holders(c.id).length).length;
+    const shown = inFolder.filter(c => this._filter === "all"
+      || (this._filter === "given") === (holders(c.id).length > 0));
+    const sort = getSetting("uiGmSort");
+    const byName = (a, b) => String(a.name ?? "").localeCompare(String(b.name ?? ""), game.i18n.lang);
+    shown.sort(sort === "new" ? (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || byName(a, b) : byName);
+
+    // Шапка
+    const top = '<div class="npc-bar">'
+      + this._segment(cards.length)
+      + '<label class="npc-search"><i class="fas fa-magnifying-glass"></i>'
+      + '<input type="text" id="npc-search" placeholder="' + esc(L("SearchGM")) + '" value="' + esc(this._search) + '"></label>'
+      + '<button type="button" class="npc-btn gold" id="npc-new-card">' + L("NewCard") + '</button>'
       + '</div>';
 
-    let content = "";
-    if (this._activeTab === "my") {
-      content = searchBar + this._buildGrid(myCards);
-    } else if (this._activeTab === "all") {
-      content = searchBar + this._buildGrid(allCards);
-    } else if (this._activeTab === "gm" && isGM) {
-      content = this._buildGMPanel(allCards);
-    }
+    const pill = (f, label, n) => '<button type="button" class="npc-pill' + (this._filter === f ? " on" : "") + '" data-filter="' + f + '">'
+      + label + ' <i>' + n + '</i></button>';
+    const bar2 = '<div class="npc-bar npc-bar2">'
+      + pill("all", L("FilterAll"), inFolder.length)
+      + pill("given", L("FilterGiven"), givenCount)
+      + pill("hidden", L("FilterHidden"), inFolder.length - givenCount)
+      + '<button type="button" class="npc-pill npc-push" id="npc-sort">' + (sort === "new" ? L("SortNew") : L("SortName")) + '</button>'
+      + '</div>';
 
-    return '<div class="npc-cards-layout">' + tabs + '<div class="npc-tab-content">' + content + '</div></div>';
-  }
-
-  _buildGrid(cards, opts = {}) {
-    const { showDelete = false, showEdit = false, selectable = false, selectedId = null } = opts;
-    if (!cards.length) {
-      return '<div class="npc-cards-grid-wrap"><div class="npc-cards-grid">'
-        + '<div class="npc-empty-state">✦ ' + game.i18n.localize("NPCCARDS.NoCards") + ' ✦</div>'
-        + '</div></div>';
-    }
-    const cardsHTML = cards.map(c => {
-      const html = buildCardHTML(c, { showDelete, showEdit });
-      if (selectable && c.id === selectedId) {
-        return html.replace('class="npc-card"', 'class="npc-card selected"');
-      }
-      return html;
-    }).join("");
-    const gridClass = selectable ? "npc-cards-grid selectable" : "npc-cards-grid";
-    return '<div class="npc-cards-grid-wrap"><div class="' + gridClass + '">' + cardsHTML + '</div></div>';
-  }
-
-  _buildGMPanel(allCards) {
-    const editCard = this._editingCardId ? allCards.find(c => c.id === this._editingCardId) : null;
-    const players = game.users.filter(u => !u.isGM);
-
-    let tmplOptions = "";
-    for (const t of Object.values(getTemplates())) {
-      const checked = editCard ? (t.id === editCard.template ? "checked" : "") : (t.id === "arcane" ? "checked" : "");
-      const src = tmplSrc(t);
-      tmplOptions += '<label class="npc-tmpl-opt">';
-      tmplOptions += '<input type="radio" name="npc-template" value="' + t.id + '" ' + checked + '>';
-      tmplOptions += '<img class="npc-tmpl-thumb" src="' + src + '" title="' + esc(t.label) + '">';
-      tmplOptions += '</label>';
-    }
-
-    let playerOptions = "";
-    for (const u of players) {
-      playerOptions += '<option value="' + esc(u.id) + '">' + esc(u.name) + '</option>';
-    }
-    if (!playerOptions) playerOptions = '<option value="">' + L("NoPlayers") + '</option>';
-
-    // Validate previously selected card still exists
-    if (this._selectedCardId && !allCards.find(c => c.id === this._selectedCardId)) {
-      this._selectedCardId = null;
-    }
-    const selectedCard = this._selectedCardId
-      ? allCards.find(c => c.id === this._selectedCardId)
-      : null;
-
-    // Status bar showing currently picked card (or hint)
-    const statusBar = selectedCard
-      ? '<div class="npc-give-status has-selection">'
-        + '<span>' + L("SelectedForGive") + '</span>'
-        + '<span class="selected-name">' + esc(selectedCard.name) + '</span>'
-        + '<button class="clear-btn" id="npc-clear-selection" title="' + L("ClearSelectionTooltip") + '">' + L("ClearSelection") + '</button>'
+    // Папки
+    const collapsed = getSetting("uiFoldersCollapsed");
+    const fd = (id, icon, name, n, extra = "") => '<div class="npc-fd' + (this._folder === id ? " on" : "") + extra + '" data-folder="' + esc(id) + '"'
+      + (id !== "all" ? ' data-drop="' + esc(id) + '"' : "")
+      + '><span class="npc-fd-ic">' + icon + '</span><span class="npc-fd-name">' + esc(name) + '</span><b>' + n + '</b></div>';
+    const folderCount = id => cardsInFolder(cards, folders, id).length;
+    const curName = this._folder === "all" ? L("AllFolder")
+      : this._folder === "none" ? L("NoFolder")
+      : folders.find(f => f.id === this._folder)?.name ?? "";
+    const foldersCol = collapsed
+      ? '<div class="npc-rail">'
+        + '<button type="button" class="npc-fold" id="npc-folders-show" title="' + esc(L("ShowFolders")) + '">»</button>'
+        + '<i class="fas fa-folder-open npc-rail-ic"></i>'
+        + '<span class="npc-rail-cur">' + esc(curName) + ' · ' + inFolder.length + '</span>'
         + '</div>'
-      : '<div class="npc-give-status">'
-        + '<span>' + L("SelectHint") + '</span>'
+      : '<div class="npc-folders">'
+        + '<div class="npc-fdhead"><span class="npc-cap">' + L("Folders") + '</span>'
+        + '<button type="button" class="npc-fold" id="npc-folders-hide" title="' + esc(L("HideFolders")) + '">«</button></div>'
+        + '<div class="npc-fdlist" data-scroll="folders">'
+        + fd("all", '<i class="fas fa-layer-group"></i>', L("AllFolder"), cards.length)
+        + folders.map(f => fd(f.id, '<i class="fas fa-folder' + (this._folder === f.id ? "-open" : "") + '"></i>', f.name, folderCount(f.id), " npc-fd-real")).join("")
+        + fd("none", "", L("NoFolder"), folderCount("none"), " dim")
+        + '<button type="button" class="npc-fd-add" id="npc-folder-add">' + L("NewFolder") + '</button>'
+        + '</div>'
+        + '<div class="npc-fdnote">' + L("FoldersHint") + '</div>'
         + '</div>';
 
-    const giveDisabled = selectedCard ? "" : "disabled";
+    // Сетка
+    const cell = c => {
+      const hs = holders(c.id);
+      const badge = hs.length
+        ? '<div class="npc-who">' + hs.slice(0, 4).map(u => figImg(userToken(u), charName(u), "border-color:" + userColor(u), "head")).join("")
+          + (hs.length > 4 ? '<span class="npc-more">+' + (hs.length - 4) + '</span>' : "") + '</div>'
+        : '<div class="npc-hid">' + L("NotGiven") + '</div>';
+      return '<div class="npc-cell' + (c.id === this._selectedCardId ? " sel" : "") + (hs.length ? "" : " dimmed") + '"'
+        + ' data-card-id="' + esc(c.id) + '" draggable="true"'
+        + ' data-search="' + esc((String(c.name ?? "") + " " + String(c.desc ?? "")).toLowerCase()) + '">'
+        + cardBox(c, DECK_SCALE) + badge + '</div>';
+    };
+    const grid = '<div class="npc-grid-wrap" data-scroll="deck">'
+      + (shown.length
+        ? '<div class="npc-grid">' + shown.map(cell).join("") + '</div>'
+        : '<div class="npc-empty">' + (cards.length ? L("NothingHere") : L("BaseEmpty")) + '</div>')
+      + '<div class="npc-empty npc-nomatch" hidden>' + L("NoMatch") + '</div>'
+      + '</div>';
 
-    const existingCardsHTML = allCards.length
-      ? '<div style="margin-top:16px;">'
-        + '<div style="font-family:Alegreya,serif;font-size:11px;letter-spacing:1px;color:#c9a84c;margin-bottom:8px;">' + L("BaseLabel") + '</div>'
-        + this._buildGrid(allCards, { showDelete: true, showEdit: true, selectable: true, selectedId: this._selectedCardId })
-        + '</div>'
-      : '<div style="margin-top:16px;text-align:center;color:#a89060;font-style:italic;padding:24px;opacity:0.7;">' + L("BaseEmpty") + '</div>';
+    const selected = cards.find(c => c.id === this._selectedCardId) ?? null;
 
-    const previewCard = editCard
-      ? { ...editCard, id: "preview" }
-      : { id: "preview", name: L("DefaultName"), desc: L("DefaultDesc"), template: "arcane", image: "" };
-    const previewHTML = buildCardHTML(previewCard);
-
-    return '<div class="npc-gm-scroll">'
-      + '<div class="npc-gm-panel">'
-      + '<div class="npc-gm-preview" id="npc-preview-wrap">' + previewHTML + '</div>'
-      + '<div class="npc-gm-form">'
-      + '<div class="npc-form-group"><label>' + L("LabelName") + '</label>'
-      + '<input type="text" id="npc-input-name" placeholder="' + L("PlaceholderName") + '" maxlength="40" value="' + esc(editCard?.name || "") + '"></div>'
-      + '<div class="npc-form-group"><label>' + L("LabelDesc") + '</label>'
-      + '<textarea id="npc-input-desc" placeholder="' + L("PlaceholderDesc") + '" maxlength="120">' + esc(editCard?.desc || "") + '</textarea></div>'
-      + '<div class="npc-form-group"><label>' + L("LabelArt") + '</label>'
-      + '<div style="display:flex;gap:6px;align-items:center;">'
-      + '<input type="text" id="npc-input-image" placeholder="' + L("PlaceholderImage") + '" style="flex:1;" value="' + esc(editCard?.image || "") + '">'
-      + '<label class="npc-btn" style="cursor:pointer;margin:0;" title="' + L("UploadTooltip") + '">'
-      + '<i class="fas fa-folder-open"></i>'
-      + '<input type="file" id="npc-file-upload" accept="image/*" style="display:none;"></label></div>'
-      + '<div id="npc-upload-preview" style="display:none;margin-top:6px;font-size:11px;color:#c9a84c;"></div></div>'
-      + '<div class="npc-form-group"><label>' + L("LabelTemplate") + '</label>'
-      + '<div class="npc-template-select">' + tmplOptions + '</div></div>'
-      + '<div class="npc-actions">'
-      + (editCard ? '<span class="npc-edit-mode-badge">' + L("EditingBadge") + '</span>' : '')
-      + '<button class="npc-btn primary" id="npc-btn-save">' + (editCard ? L("UpdateCard") : L("SaveCardBtn")) + '</button>'
-      + (editCard ? '<button class="npc-btn" id="npc-btn-cancel-edit">' + L("CancelBtn") + '</button>' : '')
-      + '</div>'
-      + '<div class="npc-form-group" style="margin-top:14px;border-top:1px solid #c9a84c33;padding-top:14px;"><label>' + L("LabelGive") + '</label>'
-      + statusBar
-      + '<div class="npc-player-select" style="margin-top:8px;">'
-      + '<select id="npc-select-player">' + playerOptions + '</select>'
-      + '<button class="npc-btn primary" id="npc-btn-give-one" ' + giveDisabled + '>' + L("GiveToPlayer") + '</button>'
-      + '<button class="npc-btn" id="npc-btn-give-all" ' + giveDisabled + '>' + L("GiveToAll") + '</button>'
-      + '<button class="npc-btn" id="npc-btn-show-reveal" ' + giveDisabled + ' title="' + L("ShowAgainTooltip") + '">' + L("ShowAgain") + '</button>'
-      + '</div></div>'
-      + '</div></div>'
-      + this._buildTemplateManager()
-      + existingCardsHTML
+    return '<div class="npc-ui npc-gm">'
+      + top + bar2
+      + '<div class="npc-body">' + foldersCol + grid + this._buildSide(selected, folders, players, pc) + '</div>'
+      + '<div class="npc-foot">' + L("FootHint") + '</div>'
       + '</div>';
   }
 
+  _buildSide(card, folders, players, pc) {
+    if (!card) return '<div class="npc-side"><div class="npc-side-empty">' + L("SideEmpty") + '</div></div>';
+    const folder = folders.find(f => f.id === card.folder);
+    const tiles = players.length
+      ? players.map(u => {
+          const has = Array.isArray(pc[u.id]) && pc[u.id].includes(card.id);
+          const at = card.givenAt?.[u.id];
+          const status = has ? (at ? LF("HasSince", { date: fmtDate(at) }) : L("Has")) : L("Give");
+          return '<button type="button" class="npc-pl ' + (has ? "has" : "no") + (u.active ? "" : " off") + '"'
+            + ' data-user-id="' + esc(u.id) + '" data-drop-user="' + esc(u.id) + '"'
+            + ' title="' + esc(u.name + " — " + (has ? L("TakeTip") : L("GiveTip"))) + '">'
+            + (has ? '<span class="npc-ck">✔</span>' : "")
+            + '<span class="npc-plfig">' + figImg(userSubject(u)) + '</span>'
+            + '<span class="npc-pln">' + esc(charName(u)) + '</span>'
+            + '<small class="st">' + esc(status) + '</small>'
+            + (has ? '<small class="st-hover">' + L("TakeBack") + '</small>' : "")
+            + '</button>';
+        }).join("")
+      : '<div class="npc-side-empty">' + L("NoPlayers") + '</div>';
+
+    return '<div class="npc-side" data-scroll="side">'
+      + '<div class="npc-hero">' + cardBox(card, 0.5) + '</div>'
+      + '<div class="npc-title">' + esc(card.name) + '</div>'
+      + (card.desc ? '<div class="npc-sub">' + esc(card.desc) + '</div>' : "")
+      + '<div class="npc-infold"><i class="fas fa-folder"></i> ' + esc(folder?.name ?? L("NoFolder")) + '</div>'
+      + '<div class="npc-cap">' + L("PlayersCaption") + '</div>'
+      + '<div class="npc-players">' + tiles + '</div>'
+      + '<div class="npc-acts">'
+      + '<button type="button" class="npc-btn" id="npc-give-all">' + L("GiveAll") + '</button>'
+      + '<button type="button" class="npc-btn" id="npc-show-all" title="' + esc(L("ShowAllTip")) + '">' + L("ShowAll") + '</button>'
+      + '<button type="button" class="npc-btn" id="npc-edit">' + L("EditBtn") + '</button>'
+      + '<button type="button" class="npc-btn danger" id="npc-delete">' + L("DeleteBtn") + '</button>'
+      + '</div>'
+      + '</div>';
+  }
+
+  // ── Мастерская ──
+
+  _buildWorkshop() {
+    if (!this._draft) this._draft = newDraft(this._folder);
+    const d = this._draft;
+    const folders = baseFolders().sort((a, b) => a.name.localeCompare(b.name, game.i18n.lang));
+    const templates = getTemplates();
+    if (!templates[d.template]) d.template = "arcane";
+
+    const top = '<div class="npc-bar">'
+      + this._segment(getAllCards().length)
+      + '<span class="npc-editing">' + (d.id ? L("EditingLabel") + ' <b>' + esc(d.name || L("DefaultName")) + '</b>' : L("NewCardLabel")) + '</span>'
+      + '<button type="button" class="npc-btn ghost npc-push" id="npc-back">' + L("BackToDeck") + '</button>'
+      + '</div>';
+
+    const tool = (key, label, value) => '<span class="npc-tool">' + label
+      + '<button type="button" class="npc-rb" data-step="' + key + ':-1">−</button>'
+      + '<b id="npc-v-' + key + '">' + value + '</b>'
+      + '<button type="button" class="npc-rb" data-step="' + key + ':1">+</button></span>';
+
+    const stage = '<div class="npc-stage">'
+      + '<div class="npc-stage-card" id="npc-stage-card">' + cardBox(previewCard(d), STAGE_SCALE) + '</div>'
+      + '<div class="npc-tools">'
+      + tool("img", L("ToolArt"), d.imgScale + "%")
+      + tool("name", L("ToolName"), d.nameFontSize + " px")
+      + tool("desc", L("ToolDesc"), d.descFontSize + " px")
+      + '<button type="button" class="npc-reset" id="npc-reset">' + L("Reset") + '</button>'
+      + '</div>'
+      + '<div class="npc-stage-hint">' + L("StageHint") + '</div>'
+      + '</div>';
+
+    const frames = Object.values(templates).map(t => '<button type="button" class="npc-frame' + (t.id === d.template ? " on" : "") + '"'
+      + ' data-tmpl="' + esc(t.id) + '"' + (t.builtin ? "" : ' data-custom="1"')
+      + ' title="' + esc(t.label + (t.builtin ? "" : " — " + L("FrameDeleteTip"))) + '">'
+      + '<img src="' + esc(tmplSrc(t)) + '" alt="" draggable="false"></button>').join("")
+      + '<label class="npc-frame add" title="' + esc(L("AddFrameTip")) + '">＋<span>' + L("AddFrame") + '</span>'
+      + '<input type="file" id="npc-frame-file" accept="image/*" hidden></label>';
+
+    const tone = (v, label) => '<button type="button" data-tone="' + v + '" class="' + (d.textTone === v ? "on" : "") + '">' + label + '</button>';
+
+    const form = '<div class="npc-form" data-scroll="form">'
+      + '<label class="npc-cap" for="npc-f-name">' + L("LabelName") + '</label>'
+      + '<input type="text" id="npc-f-name" maxlength="40" placeholder="' + esc(L("PlaceholderName")) + '" value="' + esc(d.name) + '">'
+      + '<label class="npc-cap" for="npc-f-desc">' + L("LabelDesc") + '</label>'
+      + '<textarea id="npc-f-desc" maxlength="120" placeholder="' + esc(L("PlaceholderDesc")) + '">' + esc(d.desc) + '</textarea>'
+      + '<div class="npc-cnt"><span id="npc-f-cnt">' + d.desc.length + '</span> / 120</div>'
+      + '<label class="npc-cap" for="npc-f-lore">' + L("LabelLore") + '</label>'
+      + '<textarea id="npc-f-lore" class="npc-lore" maxlength="' + LORE_MAX + '" placeholder="' + esc(L("PlaceholderLore")) + '">' + esc(d.lore ?? "") + '</textarea>'
+      + '<div class="npc-cnt"><span id="npc-f-lcnt">' + String(d.lore ?? "").length + '</span> / ' + LORE_MAX + '</div>'
+      + '<label class="npc-cap" for="npc-f-image">' + L("LabelArt") + '</label>'
+      + '<div class="npc-row"><input type="text" id="npc-f-image" placeholder="' + esc(L("PlaceholderImage")) + '" value="' + esc(d.image) + '">'
+      + '<button type="button" class="npc-btn" id="npc-f-browse" title="' + esc(L("ChooseArt")) + '"><i class="fas fa-folder-open"></i></button></div>'
+      + '<label class="npc-cap" for="npc-f-folder">' + L("LabelFolder") + '</label>'
+      + '<select id="npc-f-folder"><option value="">' + esc(L("NoFolder")) + '</option>'
+      + folders.map(f => '<option value="' + esc(f.id) + '"' + (f.id === d.folder ? " selected" : "") + '>' + esc(f.name) + '</option>').join("")
+      + '</select>'
+      + '<span class="npc-cap">' + L("LabelFrame") + '</span>'
+      + '<div class="npc-frames">' + frames + '</div>'
+      + (templates[d.template]?.relief
+        ? '<div class="npc-row"><span class="npc-cap npc-cap-inline">' + L("LabelFoil") + '</span>'
+          + '<div class="npc-radio"><button type="button" data-foil="0" class="' + (d.foil ? "" : "on") + '">' + L("FoilOff") + '</button>'
+          + '<button type="button" data-foil="1" class="' + (d.foil ? "on" : "") + '">' + L("FoilOn") + '</button></div></div>'
+        : '<div class="npc-row"><span class="npc-cap npc-cap-inline">' + L("LabelText") + '</span>'
+          + '<div class="npc-radio">' + tone("auto", L("ToneAuto")) + tone("light", L("ToneLight")) + tone("dark", L("ToneDark")) + '</div></div>')
+      + '<div class="npc-formfoot">'
+      + '<button type="button" class="npc-btn ghost" id="npc-f-cancel">' + L("Cancel") + '</button>'
+      + '<button type="button" class="npc-btn gold" id="npc-f-save">' + L("Save") + '</button>'
+      + '</div>'
+      + '</div>';
+
+    return '<div class="npc-ui npc-gm">' + top + '<div class="npc-body npc-ws">' + stage + form + '</div></div>';
+  }
+
+  // ── Коллекция игрока ──
+
+  _buildPlayer() {
+    const ids = getPlayerCards(game.user.id);
+    const byId = new Map(getPublishedCards().map(c => [c.id, c]));
+    const order = ids.filter(id => byId.has(id));
+    const seen = seenIds(order);
+    const sort = getSetting("uiPlayerSort");
+    const list = sort === "name"
+      ? order.map(id => byId.get(id)).sort((a, b) => String(a.name ?? "").localeCompare(String(b.name ?? ""), game.i18n.lang))
+      : [...order].reverse().map(id => byId.get(id));
+    const scale = Number(getSetting("uiPlayerScale")) || 0.7;
+
+    const top = '<div class="npc-bar">'
+      + '<span class="npc-mine">' + LF("MyCount", { n: list.length }) + '</span>'
+      + '<label class="npc-search"><i class="fas fa-magnifying-glass"></i>'
+      + '<input type="text" id="npc-search" placeholder="' + esc(L("SearchPlayer")) + '" value="' + esc(this._search) + '"></label>'
+      + '<button type="button" class="npc-pill" id="npc-psort">' + (sort === "name" ? L("SortName") : L("SortNew")) + '</button>'
+      + '<label class="npc-size">' + L("Size")
+      + '<input type="range" id="npc-size" min="0.4" max="1.2" step="0.05" value="' + scale + '"></label>'
+      + '</div>';
+
+    const body = list.length
+      ? '<div class="npc-pgrid" id="npc-pgrid" style="--s:' + scale + '">'
+        + list.map(c => '<div class="npc-pcell" data-card-id="' + esc(c.id) + '"'
+          + ' data-search="' + esc((String(c.name ?? "") + " " + String(c.desc ?? "")).toLowerCase()) + '">'
+          + (seen.has(c.id) ? "" : '<span class="npc-new">' + L("NewBadge") + '</span>')
+          + cardBox(c) + '</div>').join("")
+        + '</div>'
+      : '<div class="npc-empty">✦ ' + L("NoCards") + ' ✦</div>';
+
+    return '<div class="npc-ui npc-player">' + top
+      + '<div class="npc-grid-wrap" data-scroll="player">' + body
+      + '<div class="npc-empty npc-nomatch" hidden>' + L("NoMatch") + '</div></div>'
+      + '</div>';
+  }
+
+  // ── Слушатели ──
+
   _activateListeners(el) {
-    // Tab switching
-    el.querySelectorAll(".npc-tab-btn").forEach(btn => {
-      btn.addEventListener("click", () => {
-        this._activeTab = btn.dataset.tab;
-        this.render();
+    // Поиск — без перерисовки, чтобы не терять фокус
+    const search = el.querySelector("#npc-search");
+    const applySearch = () => {
+      const q = this._search.trim().toLowerCase();
+      let any = false, total = 0;
+      el.querySelectorAll("[data-search]").forEach(c => {
+        total++;
+        const ok = !q || c.dataset.search.includes(q);
+        c.hidden = !ok;
+        if (ok) any = true;
       });
+      const nm = el.querySelector(".npc-nomatch");
+      if (nm) nm.hidden = any || !total;
+    };
+    search?.addEventListener("input", () => { this._search = search.value; applySearch(); });
+    applySearch();
+
+    if (!game.user.isGM) return this._activatePlayer(el);
+
+    el.querySelectorAll(".npc-seg [data-view]").forEach(b => b.addEventListener("click", () => {
+      if (b.dataset.view === this._view) return;
+      this._view = b.dataset.view;
+      this.render();
+    }));
+
+    if (this._view === "edit") this._activateWorkshop(el);
+    else this._activateDeck(el);
+  }
+
+  _activatePlayer(el) {
+    // Левая кнопка — рассмотреть, правая — сразу оборотом с текстом ГМа
+    const open = (card, info) => {
+      const found = getPublishedCards().find(c => c.id === card.dataset.cardId);
+      if (found) inspectCard(found, info);
+    };
+    el.querySelectorAll(".npc-pcell .npc-card").forEach(card => {
+      card.addEventListener("click", () => open(card, false));
+      card.addEventListener("contextmenu", (e) => { e.preventDefault(); open(card, true); });
     });
-
-    // Card click — in GM "give" grid: select; otherwise: show big view
-    el.querySelectorAll(".npc-card").forEach(card => {
-      card.addEventListener("click", (e) => {
-        if (e.target.classList.contains("npc-card-delete")) return;
-        const cardId = card.dataset.cardId;
-        if (cardId === "preview") return;
-
-        // If this card is inside the GM selectable grid, treat click as a selection
-        const inSelectableGrid = card.closest(".npc-cards-grid.selectable");
-        if (inSelectableGrid && this._activeTab === "gm" && game.user.isGM) {
-          this._selectedCardId = (this._selectedCardId === cardId) ? null : cardId;
-          this.render();
-          return;
-        }
-
-        const found = getAllCards().find(c => c.id === cardId);
-        if (found) showCardReveal(found);
-      });
+    el.querySelector("#npc-psort")?.addEventListener("click", async () => {
+      await setSetting("uiPlayerSort", getSetting("uiPlayerSort") === "name" ? "new" : "name");
+      this.render();
     });
+    const size = el.querySelector("#npc-size");
+    const grid = el.querySelector("#npc-pgrid");
+    size?.addEventListener("input", () => grid?.style.setProperty("--s", size.value));
+    size?.addEventListener("change", () => setSetting("uiPlayerScale", Number(size.value)));
+  }
 
-    // GM: clear selection button
-    el.querySelector("#npc-clear-selection")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this._selectedCardId = null;
+  _activateDeck(el) {
+    el.querySelector("#npc-new-card")?.addEventListener("click", () => {
+      this._draft = newDraft(this._folder);
+      this._view = "edit";
       this.render();
     });
 
-    // Search
-    el.querySelector("#npc-search")?.addEventListener("input", (e) => {
-      const q = e.target.value.trim().toLowerCase();
-      el.querySelectorAll(".npc-cards-grid .npc-card").forEach(card => {
-        const name = card.querySelector(".npc-card-name")?.textContent?.toLowerCase() || "";
-        card.style.display = (!q || name.includes(q)) ? "" : "none";
-      });
+    el.querySelectorAll("[data-filter]").forEach(b => b.addEventListener("click", () => {
+      this._filter = b.dataset.filter;
+      this.render();
+    }));
+    el.querySelector("#npc-sort")?.addEventListener("click", async () => {
+      await setSetting("uiGmSort", getSetting("uiGmSort") === "new" ? "name" : "new");
+      this.render();
     });
 
-    // GM: edit card
-    el.querySelectorAll(".npc-card-edit").forEach(btn => {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        this._editingCardId = btn.dataset.cardId;
-        this._activeTab = "gm";
+    // Папки
+    el.querySelector("#npc-folders-hide")?.addEventListener("click", async () => {
+      await setSetting("uiFoldersCollapsed", true);
+      this.render();
+    });
+    el.querySelector("#npc-folders-show")?.addEventListener("click", async () => {
+      await setSetting("uiFoldersCollapsed", false);
+      this.render();
+    });
+    el.querySelectorAll(".npc-fd[data-folder]").forEach(f => f.addEventListener("click", () => {
+      this._folder = f.dataset.folder;
+      this.render();
+    }));
+    el.querySelector("#npc-folder-add")?.addEventListener("click", () => this._addFolder());
+    const fdList = el.querySelector(".npc-fdlist");
+    if (fdList) new foundry.applications.ux.ContextMenu.implementation(fdList, ".npc-fd-real", [
+      { label: L("FolderRename"), icon: '<i class="fas fa-pen"></i>', onClick: (ev, t) => this._renameFolder(t.dataset.folder) },
+      { label: L("FolderDelete"), icon: '<i class="fas fa-trash"></i>', onClick: (ev, t) => this._deleteFolder(t.dataset.folder) },
+    ], { jQuery: false, fixed: true });
+
+    // Карточки: выбор, двойной щелчок — в Мастерскую, перетаскивание
+    el.querySelectorAll(".npc-cell").forEach(cell => {
+      const id = cell.dataset.cardId;
+      cell.addEventListener("click", () => {
+        if (this._selectedCardId === id) return;
+        this._selectedCardId = id;
         this.render();
       });
-    });
-
-    // GM: delete card
-    el.querySelectorAll(".npc-card-delete").forEach(btn => {
-      btn.addEventListener("click", async (e) => {
-        e.stopPropagation();
-        const cardEl = btn.closest(".npc-card");
-        const cardId = cardEl.dataset.cardId;
-        const confirmed = await foundry.applications.api.DialogV2.confirm({
-          window: { title: L("DeleteCard") },
-          content: "<p>" + game.i18n.localize("NPCCARDS.ConfirmDelete") + "</p>",
-        });
-        if (!confirmed) return;
-        const cards = getAllCards().filter(c => c.id !== cardId);
-        await saveAllCards(cards);
-        this.render();
+      cell.addEventListener("dblclick", () => this._editCard(id));
+      cell.addEventListener("dragstart", (e) => {
+        this._dragId = id;
+        e.dataTransfer.effectAllowed = "copyMove";
+        e.dataTransfer.setData("text/plain", "npc-card:" + id);
+        el.classList.add("npc-dragging");
+      });
+      cell.addEventListener("dragend", () => {
+        this._dragId = null;
+        el.classList.remove("npc-dragging");
+        el.querySelectorAll(".drop").forEach(x => x.classList.remove("drop"));
       });
     });
 
-    // GM panel listeners
-    if (this._activeTab === "gm") {
-      this._activateGMListeners(el);
-    }
+    const dropTarget = (node, onDrop) => {
+      node.addEventListener("dragover", (e) => {
+        if (!this._dragId) return;
+        e.preventDefault();
+        node.classList.add("drop");
+      });
+      node.addEventListener("dragleave", () => node.classList.remove("drop"));
+      node.addEventListener("drop", (e) => {
+        e.preventDefault();
+        node.classList.remove("drop");
+        const id = this._dragId;
+        this._dragId = null;
+        if (id) onDrop(id);
+      });
+    };
+    el.querySelectorAll(".npc-fd[data-drop]").forEach(f => dropTarget(f, id => this._moveToFolder(id, f.dataset.drop)));
+    el.querySelectorAll(".npc-pl[data-drop-user]").forEach(p => dropTarget(p, id => this._giveTo(id, p.dataset.dropUser)));
+
+    // Правая панель
+    const cardId = this._selectedCardId;
+    el.querySelectorAll(".npc-pl[data-user-id]").forEach(p => p.addEventListener("click", () => this._toggleHolder(cardId, p.dataset.userId)));
+    const players = el.querySelector(".npc-players");
+    if (players) new foundry.applications.ux.ContextMenu.implementation(players, ".npc-pl", [
+      { label: L("ShowToPlayer"), icon: '<i class="fas fa-eye"></i>', onClick: (ev, t) => this._showTo(cardId, [t.dataset.userId]) },
+    ], { jQuery: false, fixed: true });
+    el.querySelector("#npc-give-all")?.addEventListener("click", () => this._giveAll(cardId));
+    el.querySelector("#npc-show-all")?.addEventListener("click", () => {
+      const ids = game.users.filter(u => !u.isGM && u.active).map(u => u.id);
+      if (!ids.length) return ui.notifications.warn(L("NoActivePlayers"));
+      this._showTo(cardId, ids);
+    });
+    el.querySelector("#npc-edit")?.addEventListener("click", () => this._editCard(cardId));
+    el.querySelector("#npc-delete")?.addEventListener("click", () => this._deleteCard(cardId));
   }
 
-  _activateGMListeners(el) {
-    const nameInput  = el.querySelector("#npc-input-name");
-    const descInput  = el.querySelector("#npc-input-desc");
-    const imgInput   = el.querySelector("#npc-input-image");
-    const preview    = el.querySelector("#npc-preview-wrap");
+  // ── Действия картотеки ──
 
-    // Drag state for preview card
-    let _textOffsetX = 0, _textOffsetY = 0;
-    let _imgOffsetX = 0, _imgOffsetY = 0;
-    let _imgScale = 100;
-    let _nameFontSize = 14, _descFontSize = 10;
+  _editCard(id) {
+    const card = getAllCards().find(c => c.id === id);
+    if (!card) return ui.notifications.warn(L("CardGone"));
+    this._draft = { ...DRAFT_DEFAULTS, ...structuredClone(card), folder: card.folder ?? "", textTone: card.textTone ?? "auto" };
+    this._view = "edit";
+    this.render();
+  }
 
-    // If editing, restore card's saved values
-    const editingCard = this._editingCardId ? getAllCards().find(c => c.id === this._editingCardId) : null;
-    if (editingCard) {
-      _textOffsetX  = editingCard.textOffsetX  || 0;
-      _textOffsetY  = editingCard.textOffsetY  || 0;
-      _imgOffsetX   = editingCard.imgOffsetX   || 0;
-      _imgOffsetY   = editingCard.imgOffsetY   || 0;
-      _imgScale     = editingCard.imgScale     || 100;
-      _nameFontSize = editingCard.nameFontSize || 14;
-      _descFontSize = editingCard.descFontSize || 10;
+  async _deleteCard(id) {
+    const card = getAllCards().find(c => c.id === id);
+    if (!card) return;
+    const confirmed = await foundry.applications.api.DialogV2.confirm({
+      window: { title: L("DeleteCard") },
+      content: "<p>" + LF("ConfirmDelete", { name: esc(card.name) }) + "</p>",
+    });
+    if (!confirmed) return;
+    try {
+      await changeBase(cards => ({ cards: cards.filter(c => c.id !== id) }));
+    } catch (err) {
+      ui.notifications.error(LF("BaseSaveFailed", { error: err.message }));
     }
+    if (this._selectedCardId === id) this._selectedCardId = null;
+    this.render();
+  }
 
-    const updatePreview = () => {
-      if (!preview) return;
-      const tmpl = el.querySelector("input[name='npc-template']:checked")?.value || "arcane";
-      const card = {
-        id: "preview",
-        name: nameInput?.value || L("DefaultName"),
-        desc: descInput?.value || L("DefaultDesc"),
-        template: tmpl,
-        image: imgInput?.value || "",
-        textOffsetX: _textOffsetX,
-        textOffsetY: _textOffsetY,
-        imgOffsetX: _imgOffsetX,
-        imgOffsetY: _imgOffsetY,
-        imgScale: _imgScale,
-        nameFontSize: _nameFontSize,
-        descFontSize: _descFontSize,
-      };
-      preview.innerHTML = buildCardHTML(card) + '<div class="npc-editor-hint">' + L("EditorHint") + '</div>';
-      activateDragging(preview);
-    };
+  async _giveTo(cardId, userId) {
+    if (getPlayerCards(userId).includes(cardId)) return;
+    await this._toggleHolder(cardId, userId);
+  }
 
-    // Zoom buttons — rendered under preview, no keyboard conflicts
-    const applyZoom = (step) => {
-      _imgScale = Math.min(300, Math.max(20, _imgScale + step));
-      const artImg = preview?.querySelector(".npc-card-art img");
-      if (artImg) {
-        artImg.style.transform = "scale(" + (_imgScale / 100) + ")";
-        artImg.style.transformOrigin = "top center";
-      }
-      const label = document.getElementById("npc-zoom-label");
-      if (label) label.textContent = _imgScale + "%";
-    };
-
-    // Inject zoom buttons after preview
-    if (preview) {
-      const zoomBar = document.createElement("div");
-      zoomBar.className = "npc-zoom-bar";
-      zoomBar.innerHTML = '<button class="npc-zoom-btn" id="npc-zoom-out" title="' + L("ZoomOut") + '">−</button>'
-        + '<span class="npc-zoom-label" id="npc-zoom-label">100%</span>'
-        + '<button class="npc-zoom-btn" id="npc-zoom-in" title="' + L("ZoomIn") + '">+</button>';
-      preview.insertAdjacentElement("afterend", zoomBar);
-
-      zoomBar.querySelector("#npc-zoom-in").addEventListener("click", () => applyZoom(10));
-      zoomBar.querySelector("#npc-zoom-out").addEventListener("click", () => applyZoom(-10));
-
-      const fontBar = document.createElement("div");
-      fontBar.className = "npc-font-bar";
-      fontBar.innerHTML =
-        '<span class="npc-font-bar-label">' + L("FontName") + '</span>'
-        + '<button class="npc-zoom-btn" id="npc-name-size-out" title="' + L("NameSizeOut") + '">−</button>'
-        + '<span class="npc-zoom-label" id="npc-name-size-label">14px</span>'
-        + '<button class="npc-zoom-btn" id="npc-name-size-in" title="' + L("NameSizeIn") + '">+</button>'
-        + '<span class="npc-font-bar-sep"></span>'
-        + '<span class="npc-font-bar-label">' + L("FontDesc") + '</span>'
-        + '<button class="npc-zoom-btn" id="npc-desc-size-out" title="' + L("DescSizeOut") + '">−</button>'
-        + '<span class="npc-zoom-label" id="npc-desc-size-label">10px</span>'
-        + '<button class="npc-zoom-btn" id="npc-desc-size-in" title="' + L("DescSizeIn") + '">+</button>';
-      zoomBar.insertAdjacentElement("afterend", fontBar);
-
-      const applyFontSize = (type, step) => {
-        if (type === "name") {
-          _nameFontSize = Math.min(30, Math.max(8, _nameFontSize + step));
-          const nameEl = preview?.querySelector(".npc-card-name");
-          if (nameEl) nameEl.style.fontSize = _nameFontSize + "px";
-          const lbl = document.getElementById("npc-name-size-label");
-          if (lbl) lbl.textContent = _nameFontSize + "px";
-        } else {
-          _descFontSize = Math.min(18, Math.max(7, _descFontSize + step));
-          const descEl = preview?.querySelector(".npc-card-desc");
-          if (descEl) descEl.style.fontSize = _descFontSize + "px";
-          const lbl = document.getElementById("npc-desc-size-label");
-          if (lbl) lbl.textContent = _descFontSize + "px";
-        }
-      };
-
-      fontBar.querySelector("#npc-name-size-in").addEventListener("click", () => applyFontSize("name", 1));
-      fontBar.querySelector("#npc-name-size-out").addEventListener("click", () => applyFontSize("name", -1));
-      fontBar.querySelector("#npc-desc-size-in").addEventListener("click", () => applyFontSize("desc", 1));
-      fontBar.querySelector("#npc-desc-size-out").addEventListener("click", () => applyFontSize("desc", -1));
-
-      // Sync initial label values (important when editing existing card)
-      zoomBar.querySelector("#npc-zoom-label").textContent = _imgScale + "%";
-      fontBar.querySelector("#npc-name-size-label").textContent = _nameFontSize + "px";
-      fontBar.querySelector("#npc-desc-size-label").textContent = _descFontSize + "px";
+  async _toggleHolder(cardId, userId) {
+    const card = getAllCards().find(c => c.id === cardId);
+    const user = game.users.get(userId);
+    if (!card || !user) return ui.notifications.warn(L("CardGone"));
+    const has = getPlayerCards(userId).includes(cardId);
+    try { await setHolders(cardId, [userId], !has); }
+    catch (err) { return ui.notifications.error(LF("BaseSaveFailed", { error: err.message })); }
+    if (has) ui.notifications.info(LF("TakenFrom", { name: esc(card.name), user: esc(user.name) }));
+    else {
+      // Данные карточки уходят только этому игроку
+      game.socket.emit(SOCKET_EVENT, { type: "receiveCard", cardId, userId, card: publicCard(card) }, { recipients: [userId] });
+      ui.notifications.info(LF("GivenToPlayer", { name: esc(card.name), user: esc(user.name) }));
     }
+    this._selectedCardId = cardId;
+    this.render();
+  }
 
-    // When editing, trigger initial preview so all offsets/sizes are applied
-    if (editingCard) updatePreview();
+  async _giveAll(cardId) {
+    const card = getAllCards().find(c => c.id === cardId);
+    if (!card) return ui.notifications.warn(L("CardGone"));
+    const players = playersOf();
+    if (!players.length) return ui.notifications.warn(L("NoPlayers"));
+    const fresh = players.filter(u => !getPlayerCards(u.id).includes(cardId));
+    try { await setHolders(cardId, players.map(u => u.id), true); }
+    catch (err) { return ui.notifications.error(LF("BaseSaveFailed", { error: err.message })); }
+    const ids = fresh.filter(u => u.active).map(u => u.id);
+    if (ids.length) game.socket.emit(SOCKET_EVENT, { type: "receiveCard", cardId, userId: null, card: publicCard(card) }, { recipients: ids });
+    ui.notifications.info(LF("GivenToAll", { name: esc(card.name) }));
+    this.render();
+  }
 
-    // Make text and image draggable inside preview card
-    function activateDragging(wrap) {
-      const cardEl = wrap.querySelector(".npc-card");
+  /** Показать карточку, не выдавая её: данные уходят только адресатам. */
+  _showTo(cardId, userIds) {
+    const card = getAllCards().find(c => c.id === cardId);
+    if (!card) return ui.notifications.warn(L("CardGone"));
+    const ids = userIds.filter(id => game.users.get(id)?.active);
+    if (!ids.length) return ui.notifications.warn(L("PlayerOffline"));
+    game.socket.emit(SOCKET_EVENT, { type: "showReveal", cardId, userId: null, card: publicCard(card) }, { recipients: ids });
+    const names = ids.map(id => game.users.get(id)?.name).join(", ");
+    ui.notifications.info(LF("ShownToPlayer", { name: esc(names) }));
+  }
+
+  async _moveToFolder(cardId, folderId) {
+    try {
+      await changeFolders(cards => {
+        const c = cards.find(x => x.id === cardId);
+        if (!c) return;
+        if (folderId === "none") delete c.folder; else c.folder = folderId;
+      });
+    } catch (err) { return ui.notifications.error(LF("BaseSaveFailed", { error: err.message })); }
+    this.render();
+  }
+
+  async _promptFolderName(title, value = "") {
+    return foundry.applications.api.DialogV2.prompt({
+      window: { title },
+      content: '<input type="text" name="name" maxlength="40" value="' + esc(value) + '" placeholder="' + esc(L("FolderName")) + '" autofocus>',
+      ok: { label: L("Save"), callback: (event, button) => button.form.elements.name.value.trim() },
+      rejectClose: false,
+    });
+  }
+
+  async _addFolder() {
+    const name = await this._promptFolderName(L("NewFolderTitle"));
+    if (!name) return;
+    const id = randomId("f");
+    try { await changeFolders((cards, folders) => { folders.push({ id, name }); }); }
+    catch (err) { return ui.notifications.error(LF("BaseSaveFailed", { error: err.message })); }
+    this.render();
+  }
+
+  async _renameFolder(id) {
+    const folder = baseFolders().find(f => f.id === id);
+    if (!folder) return;
+    const name = await this._promptFolderName(L("FolderRename"), folder.name);
+    if (!name || name === folder.name) return;
+    try { await changeFolders((cards, folders) => { const f = folders.find(x => x.id === id); if (f) f.name = name; }); }
+    catch (err) { return ui.notifications.error(LF("BaseSaveFailed", { error: err.message })); }
+    this.render();
+  }
+
+  async _deleteFolder(id) {
+    const folder = baseFolders().find(f => f.id === id);
+    if (!folder) return;
+    const confirmed = await foundry.applications.api.DialogV2.confirm({
+      window: { title: L("FolderDelete") },
+      content: "<p>" + LF("FolderDeleteConfirm", { name: esc(folder.name) }) + "</p>",
+    });
+    if (!confirmed) return;
+    try {
+      await changeFolders((cards, folders) => {
+        for (const c of cards) if (c.folder === id) delete c.folder;
+        return { cards, folders: folders.filter(f => f.id !== id) };
+      });
+    } catch (err) { return ui.notifications.error(LF("BaseSaveFailed", { error: err.message })); }
+    if (this._folder === id) this._folder = "all";
+    this.render();
+  }
+
+  // ── Мастерская: слушатели ──
+
+  _activateWorkshop(el) {
+    const d = this._draft;
+    const stage = el.querySelector("#npc-stage-card");
+
+    const hookStage = () => {
+      const cardEl = stage.querySelector(".npc-card");
       if (!cardEl) return;
-
       const textEl = cardEl.querySelector(".npc-card-text");
-      const artEl  = cardEl.querySelector(".npc-card-art img");
-
+      const artEl = cardEl.querySelector(".npc-card-art img");
       if (textEl) {
         textEl.classList.add("draggable");
-        makeDraggable(textEl, cardEl, (dx, dy) => {
-          _textOffsetX += dx;
-          _textOffsetY += dy;
-          textEl.style.left = "calc(var(--npc-text-left, 10%) + " + _textOffsetX + "px)";
-          textEl.style.top  = "calc(var(--npc-text-top, 77%) + " + _textOffsetY + "px)";
+        makeDraggable(textEl, (dx, dy) => {
+          d.textOffsetX += dx; d.textOffsetY += dy;
+          textEl.style.left = "calc(var(--npc-text-left, 10%) + " + d.textOffsetX + "px)";
+          textEl.style.top  = "calc(var(--npc-text-top, 77%) + " + d.textOffsetY + "px)";
         });
       }
-
       if (artEl) {
-        // Apply current scale via transform
-        artEl.style.transform = "scale(" + (_imgScale / 100) + ")";
-        artEl.style.transformOrigin = "top center";
-        artEl.style.position = "absolute";
-        artEl.style.left = _imgOffsetX + "px";
-        artEl.style.top = _imgOffsetY + "px";
         artEl.style.cursor = "grab";
-        // Reset width to 100% - scale handles sizing
-        artEl.style.width = "100%";
-        artEl.style.height = "100%";
-
-        makeDraggable(artEl, cardEl, (dx, dy) => {
-          _imgOffsetX += dx;
-          _imgOffsetY += dy;
-          artEl.style.left = _imgOffsetX + "px";
-          artEl.style.top  = _imgOffsetY + "px";
+        makeDraggable(artEl, (dx, dy) => {
+          d.imgOffsetX += dx; d.imgOffsetY += dy;
+          artEl.style.left = d.imgOffsetX + "px";
+          artEl.style.top  = d.imgOffsetY + "px";
         });
       }
-    }
-
-    // Слушатели на document живут только на время перетаскивания —
-    // иначе каждый ререндер превью добавлял бы новые и они копились бы до перезагрузки
-    function makeDraggable(el, container, onMove) {
-      el.addEventListener("mousedown", (e) => {
+      // Колесо над артом — масштаб
+      cardEl.querySelector(".npc-card-art")?.addEventListener("wheel", (e) => {
         e.preventDefault();
-        let startX = e.clientX;
-        let startY = e.clientY;
-        el.style.cursor = "grabbing";
+        step("img", e.deltaY < 0 ? 1 : -1, 5);
+      }, { passive: false });
+    };
+
+    // Сдвиг мышью: карточка в Мастерской увеличена, поэтому делим на масштаб.
+    // Слушатели на document живут только на время перетаскивания.
+    const makeDraggable = (node, onMove) => {
+      node.addEventListener("mousedown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        let sx = e.clientX, sy = e.clientY;
+        node.style.cursor = "grabbing";
         const move = (ev) => {
-          onMove(ev.clientX - startX, ev.clientY - startY);
-          startX = ev.clientX;
-          startY = ev.clientY;
+          onMove((ev.clientX - sx) / STAGE_SCALE, (ev.clientY - sy) / STAGE_SCALE);
+          sx = ev.clientX; sy = ev.clientY;
         };
         const up = () => {
-          el.style.cursor = "grab";
+          node.style.cursor = "grab";
           document.removeEventListener("mousemove", move);
           document.removeEventListener("mouseup", up);
         };
         document.addEventListener("mousemove", move);
         document.addEventListener("mouseup", up);
       });
-    }
+    };
 
-    nameInput?.addEventListener("input", updatePreview);
-    descInput?.addEventListener("input", updatePreview);
-    imgInput?.addEventListener("input", updatePreview);
-    el.querySelectorAll("input[name='npc-template']").forEach(r => r.addEventListener("change", updatePreview));
+    const redraw = () => {
+      stage.innerHTML = cardBox(previewCard(d), STAGE_SCALE);
+      hookStage();
+      const set = (k, v) => { const b = el.querySelector("#npc-v-" + k); if (b) b.textContent = v; };
+      set("img", d.imgScale + "%");
+      set("name", d.nameFontSize + " px");
+      set("desc", d.descFontSize + " px");
+    };
 
-    el.querySelector("#npc-btn-show-reveal")?.addEventListener("click", async () => {
-      if (!this._selectedCardId) return;
-      const userId = el.querySelector("#npc-select-player")?.value;
-      if (!userId) { ui.notifications.warn(L("SelectPlayer")); return; }
-      game.socket.emit(SOCKET_EVENT, { type: "showReveal", cardId: this._selectedCardId, userId });
-      ui.notifications.info(LF("ShownToPlayer", { name: esc(game.users.get(userId)?.name) }));
+    const LIMITS = { img: ["imgScale", 20, 300, 10], name: ["nameFontSize", 8, 30, 1], desc: ["descFontSize", 7, 18, 1] };
+    const step = (key, dir, amount) => {
+      const [field, min, max, def] = LIMITS[key];
+      d[field] = Math.min(max, Math.max(min, d[field] + dir * (amount ?? def)));
+      redraw();
+    };
+    el.querySelectorAll("[data-step]").forEach(b => b.addEventListener("click", () => {
+      const [key, dir] = b.dataset.step.split(":");
+      step(key, Number(dir));
+    }));
+    el.querySelector("#npc-reset")?.addEventListener("click", () => {
+      Object.assign(d, {
+        textOffsetX: 0, textOffsetY: 0, imgOffsetX: 0, imgOffsetY: 0, imgScale: 100,
+        nameFontSize: DRAFT_DEFAULTS.nameFontSize, descFontSize: DRAFT_DEFAULTS.descFontSize,
+      });
+      redraw();
     });
 
-    this._activateTemplateListeners(el);
+    // Поля формы
+    const name = el.querySelector("#npc-f-name");
+    const desc = el.querySelector("#npc-f-desc");
+    const image = el.querySelector("#npc-f-image");
+    const cnt = el.querySelector("#npc-f-cnt");
+    name?.addEventListener("input", () => { d.name = name.value; redraw(); });
+    desc?.addEventListener("input", () => { d.desc = desc.value; if (cnt) cnt.textContent = desc.value.length; redraw(); });
+    // Текст оборота на карточке в Мастерской не виден — без перерисовки
+    const lore = el.querySelector("#npc-f-lore"), lcnt = el.querySelector("#npc-f-lcnt");
+    lore?.addEventListener("input", () => { d.lore = lore.value; if (lcnt) lcnt.textContent = lore.value.length; });
+    image?.addEventListener("change", () => { d.image = image.value.trim(); redraw(); });
+    el.querySelector("#npc-f-browse")?.addEventListener("click", () => {
+      const FP = getFilePicker();
+      new FP({
+        type: "image",
+        current: d.image || "",
+        callback: (path) => { d.image = path; if (image) image.value = path; redraw(); },
+      }).render(true);
+    });
+    el.querySelector("#npc-f-folder")?.addEventListener("change", (e) => { d.folder = e.target.value; });
+    el.querySelectorAll(".npc-radio [data-tone]").forEach(b => b.addEventListener("click", () => {
+      d.textTone = b.dataset.tone;
+      el.querySelectorAll(".npc-radio [data-tone]").forEach(x => x.classList.toggle("on", x === b));
+      redraw();
+    }));
+    el.querySelectorAll(".npc-radio [data-foil]").forEach(b => b.addEventListener("click", () => {
+      d.foil = b.dataset.foil === "1";
+      el.querySelectorAll(".npc-radio [data-foil]").forEach(x => x.classList.toggle("on", x === b));
+      redraw();
+    }));
+    el.querySelectorAll(".npc-frame[data-tmpl]").forEach(b => b.addEventListener("click", () => {
+      const isRelief = (id) => !!getTemplates()[id]?.relief;
+      const switched = isRelief(d.template) !== isRelief(b.dataset.tmpl);
+      d.template = b.dataset.tmpl;
+      // У объёмных рамок в форме другая строка (фольга вместо цвета подписи)
+      if (switched) return this.render();
+      el.querySelectorAll(".npc-frame[data-tmpl]").forEach(x => x.classList.toggle("on", x === b));
+      redraw();
+    }));
 
-    // File upload handler — файл уходит на сервер в worlds/<мир>/npc-cards,
-    // в карточке хранится только путь
-    const fileInput = el.querySelector("#npc-file-upload");
-    const uploadPreview = el.querySelector("#npc-upload-preview");
-    fileInput?.addEventListener("change", async (e) => {
+    // Своя рамка: файл уходит на сервер, название — имя файла
+    el.querySelector("#npc-frame-file")?.addEventListener("change", async (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
-      if (uploadPreview) {
-        uploadPreview.style.display = "block";
-        uploadPreview.textContent = L("Uploading");
-      }
       try {
         const path = await uploadImage(file);
-        if (imgInput) imgInput.value = path;
-        if (uploadPreview) uploadPreview.textContent = LF("Uploaded", { name: file.name });
-        updatePreview();
-      } catch (err) {
-        if (uploadPreview) uploadPreview.textContent = L("UploadError");
-        ui.notifications.error(LF("UploadFailed", { error: err.message }));
-      }
-    });
-
-    // Save card
-    el.querySelector("#npc-btn-cancel-edit")?.addEventListener("click", () => {
-      this._editingCardId = null;
-      this.render();
-    });
-
-    el.querySelector("#npc-btn-save")?.addEventListener("click", async () => {
-      const name = nameInput?.value?.trim();
-      if (!name) { ui.notifications.warn(L("EnterName")); return; }
-      const tmpl = el.querySelector("input[name='npc-template']:checked")?.value || "arcane";
-      const cardData = {
-        name,
-        desc: descInput?.value?.trim() || "",
-        template: tmpl,
-        image: imgInput?.value?.trim() || "",
-        textOffsetX: _textOffsetX,
-        textOffsetY: _textOffsetY,
-        imgOffsetX: _imgOffsetX,
-        imgOffsetY: _imgOffsetY,
-        imgScale: _imgScale,
-        nameFontSize: _nameFontSize,
-        descFontSize: _descFontSize,
-      };
-      const cards = getAllCards();
-      // Карточку могли удалить, пока её правили, — тогда сохраняем как новую,
-      // а не сообщаем об успехе, потеряв правку.
-      const idx = this._editingCardId ? cards.findIndex(c => c.id === this._editingCardId) : -1;
-      if (idx !== -1) {
-        cards[idx] = { ...cards[idx], ...cardData };
-        await saveAllCards(cards);
-        this._editingCardId = null;
-        ui.notifications.info(LF("CardUpdated", { name: esc(name) }));
-      } else {
-        const gone = !!this._editingCardId;
-        this._editingCardId = null;
-        const cardId = "card_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6);
-        cards.push({ id: cardId, ...cardData, createdAt: Date.now() });
-        await saveAllCards(cards);
-        this._selectedCardId = cardId;
-        if (gone) ui.notifications.warn(LF("CardGoneSavedNew", { name: esc(name) }));
-        else ui.notifications.info(LF("CardSaved", { name: esc(name) }));
-      }
-      this.render();
-    });
-
-    // Give to one player
-    el.querySelector("#npc-btn-give-one")?.addEventListener("click", async () => {
-      await this._giveCard(el, false);
-    });
-
-    // Give to all
-    el.querySelector("#npc-btn-give-all")?.addEventListener("click", async () => {
-      await this._giveCard(el, true);
-    });
-  }
-
-  _buildTemplateManager() {
-    const all = getTemplates();
-    let listHTML = '<div class="npc-tmpl-mgr-list">';
-    for (const t of Object.values(all)) {
-      const src = tmplSrc(t);
-      const deleteBtn = t.builtin
-        ? ''
-        : '<button class="npc-tmpl-delete" data-tmpl-id="' + esc(t.id) + '" title="' + L("DeleteTemplate") + '">✕</button>';
-      listHTML += '<div class="npc-tmpl-mgr-item">'
-        + '<img src="' + src + '" class="npc-tmpl-mgr-thumb" title="' + esc(t.label) + '">'
-        + '<span class="npc-tmpl-mgr-label">' + esc(t.label) + '</span>'
-        + (t.builtin ? '<span class="npc-tmpl-builtin-tag">' + L("BuiltinTag") + '</span>' : '')
-        + deleteBtn
-        + '</div>';
-    }
-    listHTML += '</div>';
-
-    return '<div class="npc-template-manager">'
-      + '<div class="npc-section-label">' + L("SectionTemplates") + '</div>'
-      + listHTML
-      + '<div class="npc-add-tmpl-row">'
-      + '<input type="text" id="npc-tmpl-new-label" placeholder="' + L("PlaceholderTmplName") + '" maxlength="40">'
-      + '<label class="npc-btn" style="cursor:pointer;margin:0;" title="' + L("ChoosePng") + '">'
-      + '<i class="fas fa-image"></i>'
-      + '<input type="file" id="npc-tmpl-new-file" accept="image/*" style="display:none;"></label>'
-      + '<span id="npc-tmpl-file-hint">' + L("NoFileChosen") + '</span>'
-      + '<button class="npc-btn primary" id="npc-btn-add-template">' + L("AddTemplate") + '</button>'
-      + '</div>'
-      + '<img id="npc-tmpl-new-preview" style="display:none;max-height:90px;margin-top:8px;border-radius:4px;border:1px solid #c9a84c44;" alt="">'
-      + '</div>';
-  }
-
-  _activateTemplateListeners(el) {
-    let _newTmplPath = null;
-
-    el.querySelector("#npc-tmpl-new-file")?.addEventListener("change", async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      const hint = el.querySelector("#npc-tmpl-file-hint");
-      if (hint) hint.textContent = L("Loading");
-      try {
-        _newTmplPath = await uploadImage(file);
-        if (hint) hint.textContent = "✦ " + file.name;
-        const preview = el.querySelector("#npc-tmpl-new-preview");
-        if (preview) { preview.src = _newTmplPath; preview.style.display = "block"; }
-      } catch (err) {
-        _newTmplPath = null;
-        if (hint) hint.textContent = L("UploadErrShort");
-        ui.notifications.error(LF("UploadFailed", { error: err.message }));
-      }
-    });
-
-    el.querySelector("#npc-btn-add-template")?.addEventListener("click", async () => {
-      const label = el.querySelector("#npc-tmpl-new-label")?.value?.trim();
-      if (!label) { ui.notifications.warn(L("EnterTmplName")); return; }
-      if (!_newTmplPath) { ui.notifications.warn(L("ChooseFile")); return; }
-      const id = "tmpl_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6);
-      const custom = getCustomTemplates();
-      custom.push({ id, label, file: _newTmplPath, builtin: false });
-      await saveCustomTemplates(custom);
-      ui.notifications.info(LF("TemplateAdded", { name: esc(label) }));
-      this.render();
-    });
-
-    el.querySelectorAll(".npc-tmpl-delete").forEach(btn => {
-      btn.addEventListener("click", async (e) => {
-        e.stopPropagation();
-        const tmplId = btn.dataset.tmplId;
-        const confirmed = await foundry.applications.api.DialogV2.confirm({
-          window: { title: L("DeleteTemplate") },
-          content: "<p>" + L("ConfirmDeleteTemplate") + "</p>",
-        });
-        if (!confirmed) return;
-        const custom = getCustomTemplates().filter(t => t.id !== tmplId);
-        await saveCustomTemplates(custom);
+        const id = randomId("tmpl");
+        const label = file.name.replace(/\.[^.]+$/, "").slice(0, 40) || L("AddFrame");
+        await saveCustomTemplates([...getCustomTemplates(), { id, label, file: path, builtin: false }]);
+        d.template = id;
+        ui.notifications.info(LF("TemplateAdded", { name: esc(label) }));
         this.render();
-      });
+      } catch (err) {
+        ui.notifications.error(LF("UploadFailed", { error: err.message }));
+      }
     });
-  }
+    const framesEl = el.querySelector(".npc-frames");
+    if (framesEl) new foundry.applications.ux.ContextMenu.implementation(framesEl, ".npc-frame[data-custom]", [
+      { label: L("DeleteTemplate"), icon: '<i class="fas fa-trash"></i>', onClick: (ev, t) => this._deleteTemplate(t.dataset.tmpl) },
+    ], { jQuery: false, fixed: true });
 
-  async _giveCard(el, toAll) {
-    if (!this._selectedCardId) {
-      ui.notifications.warn(L("SelectCardFirst"));
-      return;
-    }
-    const cards = getAllCards();
-    const card = cards.find(c => c.id === this._selectedCardId);
-    if (!card) {
-      ui.notifications.warn(L("CardGone"));
-      this._selectedCardId = null;
+    el.querySelector("#npc-back")?.addEventListener("click", () => { this._view = "deck"; this.render(); });
+    el.querySelector("#npc-f-cancel")?.addEventListener("click", () => {
+      this._draft = null;
+      this._view = "deck";
       this.render();
-      return;
-    }
+    });
+    el.querySelector("#npc-f-save")?.addEventListener("click", () => this._saveDraft());
 
-    if (toAll) {
-      await giveCardToAll(card.id);
-      game.socket.emit(SOCKET_EVENT, { type: "receiveCard", cardId: card.id, userId: null });
-      ui.notifications.info(LF("GivenToAll", { name: esc(card.name) }));
-    } else {
-      const userId = el.querySelector("#npc-select-player")?.value;
-      if (!userId) { ui.notifications.warn(L("SelectPlayer")); return; }
-      await giveCardToPlayer(card.id, userId);
-      game.socket.emit(SOCKET_EVENT, { type: "receiveCard", cardId: card.id, userId });
-      const userName = game.users.get(userId)?.name;
-      ui.notifications.info(LF("GivenToPlayer", { name: esc(card.name), user: esc(userName) }));
-    }
+    hookStage();
   }
+
+  async _deleteTemplate(id) {
+    const confirmed = await foundry.applications.api.DialogV2.confirm({
+      window: { title: L("DeleteTemplate") },
+      content: "<p>" + L("ConfirmDeleteTemplate") + "</p>",
+    });
+    if (!confirmed) return;
+    await saveCustomTemplates(getCustomTemplates().filter(t => t.id !== id));
+    if (this._draft?.template === id) this._draft.template = "arcane";
+    this.render();
+  }
+
+  async _saveDraft() {
+    const d = this._draft;
+    const name = d.name.trim();
+    if (!name) return ui.notifications.warn(L("EnterName"));
+    const data = {
+      name,
+      desc: d.desc.trim(),
+      lore: String(d.lore ?? "").trim().slice(0, LORE_MAX),
+      template: d.template,
+      image: d.image.trim(),
+      textTone: d.textTone,
+      foil: !!d.foil,
+      textOffsetX: Math.round(d.textOffsetX), textOffsetY: Math.round(d.textOffsetY),
+      imgOffsetX: Math.round(d.imgOffsetX), imgOffsetY: Math.round(d.imgOffsetY), imgScale: d.imgScale,
+      nameFontSize: d.nameFontSize, descFontSize: d.descFontSize,
+    };
+    // Карточку могли удалить, пока её правили, — тогда сохраняем как новую,
+    // а не сообщаем об успехе, потеряв правку.
+    const editingId = d.id;
+    const newId = randomId("card");
+    let outcome;
+    try {
+      outcome = await changeBase(cards => {
+        const idx = editingId ? cards.findIndex(c => c.id === editingId) : -1;
+        const put = (c) => { if (d.folder) c.folder = d.folder; else delete c.folder; return c; };
+        if (idx !== -1) { cards[idx] = put({ ...cards[idx], ...data }); return { result: "updated" }; }
+        cards.push(put({ id: newId, ...data, createdAt: Date.now() }));
+        return { result: editingId ? "gone" : "created" };
+      });
+    } catch (err) {
+      return ui.notifications.error(LF("BaseSaveFailed", { error: err.message }));
+    }
+    if (outcome === "updated") ui.notifications.info(LF("CardUpdated", { name: esc(name) }));
+    else if (outcome === "gone") ui.notifications.warn(LF("CardGoneSavedNew", { name: esc(name) }));
+    else ui.notifications.info(LF("CardSaved", { name: esc(name) }));
+
+    // Вернуться в картотеку и показать сохранённую карточку
+    this._selectedCardId = outcome === "updated" ? editingId : newId;
+    const folder = d.folder || "none";
+    if (this._folder !== "all" && this._folder !== folder) this._folder = "all";
+    this._filter = "all";
+    this._draft = null;
+    this._view = "deck";
+    this.render();
+  }
+}
+
+function newDraft(folder) {
+  const real = folder && folder !== "all" && folder !== "none" ? folder : "";
+  return { ...DRAFT_DEFAULTS, id: null, folder: real };
+}
+
+function previewCard(d) {
+  return { ...d, id: "preview", name: d.name || L("DefaultName"), desc: d.desc || L("DefaultDesc") };
+}
+
+/** Что можно отправить игроку: без полей, которые знает только ГМ. */
+function publicCard(card) {
+  return publishedFrom([card], { x: [card.id] })[0] ?? card;
+}
+
+// ── «Новые» карточки игрока (только на его компьютере) ──
+
+function seenAll() {
+  try { const v = JSON.parse(getSetting("seenCards") || "{}"); return v && typeof v === "object" ? v : {}; }
+  catch { return {}; }
+}
+
+/** Просмотренные карточки. Первый раз все текущие считаются просмотренными. */
+function seenIds(current) {
+  const all = seenAll();
+  const mine = all[game.world.id];
+  if (!Array.isArray(mine)) { markSeen(current); return new Set(current); }
+  return new Set(mine);
+}
+
+function markSeen(ids) {
+  const all = seenAll();
+  all[game.world.id] = [...ids];
+  setSetting("seenCards", JSON.stringify(all));
+}
+
+// ── Перерисовка при изменениях ───────────────────────────────────────────────
+
+let _rerenderTimer = null;
+function scheduleRerender() {
+  clearTimeout(_rerenderTimer);
+  _rerenderTimer = setTimeout(() => {
+    const app = _npcCardsAppInstance;
+    if (!app?.rendered) return;
+    // Мастерскую не перерисовываем: там несохранённая правка и фокус ввода
+    if (game.user.isGM && app._view === "edit") return;
+    app.render();
+  }, 150);
 }
 
 // ── Socket handler ─────────────────────────────────────────────────────────────
 
+/** Карточка из пакета ГМа (её id совпадает) или из выданных. */
+function cardFromPacket(data) {
+  const c = data.card;
+  if (c && typeof c === "object" && c.id === data.cardId) return c;
+  return getPublishedCards().find(c => c.id === data.cardId) ?? null;
+}
+
 function handleSocket(data, senderId) {
   // senderId подставляет сервер: карточки показывает только ГМ.
   if (!data || !game.users.get(senderId)?.isGM) return;
-  if (data.type === "receiveCard") {
+  if (data.type === "npc.storeChanged") {
+    if (!game.user.isGM) return;
+    loadBase(getPublishedCards, { force: true })
+      .then(scheduleRerender)
+      .catch(err => console.error("[NPC Cards] база карточек", err));
+  } else if (data.type === "receiveCard" || data.type === "showReveal") {
     const isForMe = !data.userId || data.userId === game.user.id;
     if (!isForMe || game.user.isGM) return;
-    const card = getAllCards().find(c => c.id === data.cardId);
+    const card = cardFromPacket(data);
     if (!card) return;
-    setTimeout(() => showCardReveal(card), 500);
-  } else if (data.type === "showReveal") {
-    const isForMe = !data.userId || data.userId === game.user.id;
-    if (!isForMe || game.user.isGM) return;
-    const card = getAllCards().find(c => c.id === data.cardId);
-    if (!card) return;
-    setTimeout(() => showCardReveal(card), 300);
+    setTimeout(() => showCardReveal(card), data.type === "receiveCard" ? 500 : 300);
   }
 }
 
@@ -915,6 +1344,7 @@ Hooks.once("init", () => {
     config: false,
     type: String,
     default: "[]",
+    onChange: scheduleRerender,
   });
 
   game.settings.register(MODULE_ID, "playerCards", {
@@ -923,6 +1353,7 @@ Hooks.once("init", () => {
     config: false,
     type: String,
     default: "{}",
+    onChange: scheduleRerender,
   });
 
   game.settings.register(MODULE_ID, "customTemplates", {
@@ -932,6 +1363,14 @@ Hooks.once("init", () => {
     type: String,
     default: "[]",
   });
+
+  // Вид окна — у каждого свой
+  const client = (key, type, def) => game.settings.register(MODULE_ID, key, { scope: "client", config: false, type, default: def });
+  client("uiFoldersCollapsed", Boolean, false);
+  client("uiGmSort", String, "name");
+  client("uiPlayerSort", String, "new");
+  client("uiPlayerScale", Number, 0.7);
+  client("seenCards", String, "{}");
 });
 
 // ── Toolbar button (v13/v14: getSceneControlButtons hook) ────────────────────
@@ -977,6 +1416,10 @@ Hooks.on("getSceneControlButtons", (controls) => {
 
 Hooks.once("ready", () => {
   game.socket.on(SOCKET_EVENT, handleSocket);
+  document.addEventListener("pointermove", onTiltMove, { passive: true });
+  // Первый вход ГМа после обновления: перенести базу в файл и оставить
+  // в общей настройке только выданные карточки
+  if (game.user.isGM && game.users.activeGM?.isSelf) ensureBase().then(ok => ok && syncPublished());
   console.log("[NPC Cards] Module ready ✦");
 });
 

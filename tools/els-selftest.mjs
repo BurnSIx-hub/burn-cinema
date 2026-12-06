@@ -411,6 +411,12 @@ function check(name, cond, detail = "") {
   await runLootTests(check);
 }
 
+// 14. Карточки NPC (npc/)
+{
+  const { runNpcTests } = await import("./npc-selftest.mjs");
+  await runNpcTests(check);
+}
+
 console.log(`ELS selftest: ${passed} прошло, ${failures.length} не прошло`);
 for (const f of failures) console.log(`  ✗ ${f}`);
 process.exit(failures.length ? 1 : 0);

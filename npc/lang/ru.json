@@ -112,5 +112,8 @@
   "NPCCARDS.BaseSaveFailed": "Карточка не сохранена: {error}",
   "NPCCARDS.LabelFoil": "Фольга",
   "NPCCARDS.FoilOff": "Нет",
-  "NPCCARDS.FoilOn": "Переливается"
+  "NPCCARDS.FoilOn": "Переливается",
+  "NPCCARDS.LabelPlace": "Подпись",
+  "NPCCARDS.PlaceUnder": "Под окном",
+  "NPCCARDS.PlaceWindow": "В окне"
 }

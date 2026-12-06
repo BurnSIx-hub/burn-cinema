@@ -112,5 +112,8 @@
   "NPCCARDS.BaseSaveFailed": "Card not saved: {error}",
   "NPCCARDS.LabelFoil": "Foil",
   "NPCCARDS.FoilOff": "None",
-  "NPCCARDS.FoilOn": "Shimmering"
+  "NPCCARDS.FoilOn": "Shimmering",
+  "NPCCARDS.LabelPlace": "Caption",
+  "NPCCARDS.PlaceUnder": "Below art",
+  "NPCCARDS.PlaceWindow": "On art"
 }

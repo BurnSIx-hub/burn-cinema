@@ -90,13 +90,15 @@ export async function runNpcTests(check) {
 
   // Объёмные рамки
   const relief = [...main.matchAll(/relief: "(\w+)"/g)].map(m => m[1]);
-  check("npc: четыре чеканные рамки", relief.join() === "gold,silver,bronze,dark", relief.join());
+  check("npc: пять старых рамок и четыре чеканные — объёмные", relief.join() === "arcane,adventure,argent,divine,map,gold,silver,bronze,dark", relief.join());
+  const OLD5 = ["arcane", "adventure", "argent", "divine", "map"];
   const missing = [];
   for (const m of relief) for (const f of ["base", "back", "foil", ...["c", "l", "r", "u", "d"].map(k => "frame-" + k)]) {
     const file = f.startsWith("frame-") ? `frame-${m}-${f.slice(6)}.webp` : `${f}-${m}.webp`;
     if (!existsSync(join(root, "npc/assets/cards/relief", file))) missing.push(file);
   }
   if (!existsSync(join(root, "npc/assets/cards/relief/pop.webp"))) missing.push("pop.webp");
+  for (const m of OLD5) if (!existsSync(join(root, `npc/assets/cards/relief/pop-${m}.webp`))) missing.push(`pop-${m}.webp`);
   check("npc: все слои чеканных рамок на месте", !missing.length, missing.join(", "));
   const rb = main.match(/function buildReliefHTML[\s\S]*?\n\}/)?.[0] ?? "";
   check("npc: у объёмной карточки арт ставится тем же стилем", /artImgStyle\(card\)/.test(rb) && /class="npc-card-art"/.test(rb));
@@ -121,6 +123,15 @@ export async function runNpcTests(check) {
   const infoMissing = relief.filter(m => !existsSync(join(root, `npc/assets/cards/relief/info-${m}.webp`)));
   check("npc: фон оборота для каждого металла", !infoMissing.length, infoMissing.join(", "));
   check("npc: оборот экранирует текст ГМа", /esc\(lore\)/.test(fx));
+  // Старые рамки: окно арта прежнее, у каждой своя маска выхода арта, фольги и зона подписи
+  const noOwn = OLD5.filter(m => !css.includes(`.npc-relief[data-metal="${m}"] .npc-rl-fig { -webkit-mask-image: url("../assets/cards/relief/pop-${m}.webp")`)
+    || !css.includes(`.npc-relief[data-metal="${m}"] .npc-rl-foil {`)
+    || !css.includes(`.npc-relief[data-metal="${m}"] .npc-card-art { top: 36%; left: 18%; width: 59%; height: 49.52%; }`)
+    || !css.includes(`.npc-relief[data-metal="${m}"][data-place="under"] {`) || !css.includes(`.npc-relief[data-metal="${m}"][data-place="window"] {`)
+    || !css.includes(`.npc-fx-info[data-metal="${m}"] .npc-fx-info-text {`));
+  check("npc: у пяти старых рамок свои маски, окно арта и зоны подписи", !noOwn.length, noOwn.join(", "));
+  check("npc: подпись под окном или в окне — сохраняется", /textPlace: textPlace\(d\)/.test(main) && /data-place="' \+ place \+ '"/.test(main));
+  check("npc: в окне подпись всегда светлая", /place === "under" && DARK_INK_TEMPLATES\.has\(tmpl\.id\) \? "dark" : "light"/.test(main));
   check("npc: маски объёмной карточки — путями от стилей", !/--npc-(pop|foil)/.test(main) && /url\("\.\.\/assets\/cards\/relief\/pop\.webp"\)/.test(css));
 }
 

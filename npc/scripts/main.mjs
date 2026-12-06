@@ -25,11 +25,13 @@ const LF = (k, d) => game.i18n.format(`NPCCARDS.${k}`, d);
 
 // label встроенных шаблонов локализуется в getTemplates() (при загрузке модуля i18n ещё не готов)
 const DEFAULT_TEMPLATES = {
-  arcane:    { id: "arcane",    file: "assets/cards/card-arcane.png",    builtin: true },
-  adventure: { id: "adventure", file: "assets/cards/card-adventure.png", builtin: true },
-  silver:    { id: "silver",    file: "assets/cards/card-silver.png",    builtin: true },
-  divine:    { id: "divine",    file: "assets/cards/card-divine.png",    builtin: true },
-  map:       { id: "map",       file: "assets/cards/card-map.png",       builtin: true },
+  // Пять старых рамок — тоже объёмные (рендеры по нарисованным картинкам);
+  // у серебряной свой набор слоёв: имя «silver» занято чеканной
+  arcane:    { id: "arcane",    file: "assets/cards/card-arcane.png",    builtin: true, relief: "arcane" },
+  adventure: { id: "adventure", file: "assets/cards/card-adventure.png", builtin: true, relief: "adventure" },
+  silver:    { id: "silver",    file: "assets/cards/card-silver.png",    builtin: true, relief: "argent" },
+  divine:    { id: "divine",    file: "assets/cards/card-divine.png",    builtin: true, relief: "divine" },
+  map:       { id: "map",       file: "assets/cards/card-map.png",       builtin: true, relief: "map" },
   reliefGold:   { id: "reliefGold",   file: "assets/cards/relief/base-gold.webp",   builtin: true, relief: "gold" },
   reliefSilver: { id: "reliefSilver", file: "assets/cards/relief/base-silver.webp", builtin: true, relief: "silver" },
   reliefBronze: { id: "reliefBronze", file: "assets/cards/relief/base-bronze.webp", builtin: true, relief: "bronze" },
@@ -41,6 +43,10 @@ const NEW_CARD_TEMPLATE = "reliefGold";
 
 /** Светлые рамки: подпись на них тёмная («Как у рамки»). */
 const DARK_INK_TEMPLATES = new Set(["silver", "divine", "map"]);
+
+/** Где подпись у объёмной карточки: под окном арта или внизу окна. */
+const TEXT_PLACES = ["under", "window"];
+const textPlace = (card) => TEXT_PLACES.includes(card.textPlace) ? card.textPlace : "under";
 
 function getCustomTemplates() {
   try { return JSON.parse(getSetting("customTemplates") || "[]"); }
@@ -358,7 +364,10 @@ function buildReliefHTML(card, tmpl) {
   const descSizeStyle = card.descFontSize ? ' style="font-size:' + card.descFontSize + 'px;"' : "";
   const descHTML = card.desc ? '<div class="npc-card-desc"' + descSizeStyle + '>' + esc(card.desc) + '</div>' : "";
   const light = ["c", "l", "r", "u", "d"].map(k => '<img class="npc-rl-l' + k + '" src="' + R("frame-" + m + "-" + k + ".webp") + '" alt="" draggable="false">').join("");
-  return '<div class="npc-card npc-relief" data-card-id="' + esc(card.id) + '" data-template="' + esc(card.template) + '" data-tone="light" data-metal="' + m + '"' + (card.foil ? ' data-foil="1"' : "")
+  // Под окном на светлой рамке — тёмные чернила; в окне — всегда светлые по тёмному
+  const place = textPlace(card);
+  const tone = place === "under" && DARK_INK_TEMPLATES.has(tmpl.id) ? "dark" : "light";
+  return '<div class="npc-card npc-relief" data-card-id="' + esc(card.id) + '" data-template="' + esc(card.template) + '" data-tone="' + tone + '" data-place="' + place + '" data-metal="' + m + '"' + (card.foil ? ' data-foil="1"' : "")
     + '>'
     + '<div class="npc-rl-tilt">'
     + '<img class="npc-rl-back" src="' + R("back-" + m + ".webp") + '" alt="" draggable="false">'
@@ -459,7 +468,7 @@ const DECK_SCALE = 0.5;
 const LORE_MAX = 2000;
 
 const DRAFT_DEFAULTS = {
-  name: "", desc: "", lore: "", template: NEW_CARD_TEMPLATE, image: "", folder: "", textTone: "auto", foil: false,
+  name: "", desc: "", lore: "", template: NEW_CARD_TEMPLATE, image: "", folder: "", textTone: "auto", foil: false, textPlace: "under",
   textOffsetX: 0, textOffsetY: 0, imgOffsetX: 0, imgOffsetY: 0, imgScale: 100,
   nameFontSize: 14, descFontSize: 10,
 };
@@ -720,6 +729,8 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
         ? '<div class="npc-row"><span class="npc-cap npc-cap-inline">' + L("LabelFoil") + '</span>'
           + '<div class="npc-radio"><button type="button" data-foil="0" class="' + (d.foil ? "" : "on") + '">' + L("FoilOff") + '</button>'
           + '<button type="button" data-foil="1" class="' + (d.foil ? "on" : "") + '">' + L("FoilOn") + '</button></div></div>'
+          + '<div class="npc-row"><span class="npc-cap npc-cap-inline">' + L("LabelPlace") + '</span>'
+          + '<div class="npc-radio">' + TEXT_PLACES.map(v => '<button type="button" data-place="' + v + '" class="' + (textPlace(d) === v ? "on" : "") + '">' + L(v === "under" ? "PlaceUnder" : "PlaceWindow") + '</button>').join("") + '</div></div>'
         : '<div class="npc-row"><span class="npc-cap npc-cap-inline">' + L("LabelText") + '</span>'
           + '<div class="npc-radio">' + tone("auto", L("ToneAuto")) + tone("light", L("ToneLight")) + tone("dark", L("ToneDark")) + '</div></div>')
       + '<div class="npc-formfoot">'
@@ -1152,6 +1163,11 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
       el.querySelectorAll(".npc-radio [data-tone]").forEach(x => x.classList.toggle("on", x === b));
       redraw();
     }));
+    el.querySelectorAll(".npc-radio [data-place]").forEach(b => b.addEventListener("click", () => {
+      d.textPlace = b.dataset.place;
+      el.querySelectorAll(".npc-radio [data-place]").forEach(x => x.classList.toggle("on", x === b));
+      redraw();
+    }));
     el.querySelectorAll(".npc-radio [data-foil]").forEach(b => b.addEventListener("click", () => {
       d.foil = b.dataset.foil === "1";
       el.querySelectorAll(".npc-radio [data-foil]").forEach(x => x.classList.toggle("on", x === b));
@@ -1222,6 +1238,7 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
       image: d.image.trim(),
       textTone: d.textTone,
       foil: !!d.foil,
+      textPlace: textPlace(d),
       textOffsetX: Math.round(d.textOffsetX), textOffsetY: Math.round(d.textOffsetY),
       imgOffsetX: Math.round(d.imgOffsetX), imgOffsetY: Math.round(d.imgOffsetY), imgScale: d.imgScale,
       nameFontSize: d.nameFontSize, descFontSize: d.descFontSize,

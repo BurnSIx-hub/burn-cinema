@@ -369,6 +369,30 @@ function check(name, cond, detail = "") {
   check("секции: игрок видит новую запись без F5", w.ELS.tipText?.innerHTML === "свежая запись", JSON.stringify(w.ELS.tipText?.innerHTML));
 }
 
+// 10б. Секция папки, своя секция сцены и секция по умолчанию
+{
+  const tipOn = async (w, id, at) => { w.activate(id); await w.clock.until(at); return w.ELS.tipText?.innerHTML; };
+  // B лежит в папке F внутри P; секция дана папке P — B берёт её
+  let w = makeWorld();
+  w.scenes.get("B").folder = { id: "F", folder: { id: "P", folder: null } };
+  await w.game.settings.set("epic-loading-screens", "bindings", JSON.stringify({ "folder:P": "s2" }));
+  check("папка: сцена берёт секцию родительской папки", (await tipOn(w, "B", 500)) === "t3");
+  // своя секция сцены важнее секции папки
+  w = makeWorld();
+  w.scenes.get("B").folder = { id: "F", folder: null };
+  await w.game.settings.set("epic-loading-screens", "bindings", JSON.stringify({ "folder:F": "s2", B: "s1" }));
+  check("папка: своя секция сцены важнее", ["t1", "t2"].includes(await tipOn(w, "B", 500)));
+  // без своей и без папки — секция по умолчанию, а не первая
+  w = makeWorld();
+  await w.game.settings.set("epic-loading-screens", "defaultSection", "s2");
+  check("по умолчанию: выбранная секция, а не первая", (await tipOn(w, "C", 500)) === "t3");
+  // секция папки удалена — сцена падает на секцию по умолчанию
+  w = makeWorld();
+  w.scenes.get("B").folder = { id: "F", folder: null };
+  await w.game.settings.set("epic-loading-screens", "bindings", JSON.stringify({ "folder:F": "gone" }));
+  check("папка: удалённая секция → первая", ["t1", "t2"].includes(await tipOn(w, "B", 500)));
+}
+
 // 11. Переводы: одинаковые ключи
 {
   const a = Object.keys(ru).sort().join(), b = Object.keys(en).sort().join();

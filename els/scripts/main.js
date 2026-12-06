@@ -61,16 +61,30 @@ async function saveBindings(b) {
 
 function uid() { return Math.random().toString(36).slice(2, 9); }
 
-function getSectionForScene(scene) {
-  const sections = getSections();
-  if (!sections.length) return null;
-  const sectionId = getBindings()[scene?.id];
-  if (sectionId) {
-    const found = sections.find(s => s.id === sectionId);
-    if (found) return found;
-  }
-  return sections[0] ?? null;
+// Привязки: ключ — id сцены или "folder:<id папки>". Сцена без своей секции
+// берёт секцию ближайшей папки, потом секцию по умолчанию (или первую).
+const folderKey = (id) => `folder:${id}`;
+
+function getDefaultSection(sections = getSections()) {
+  let id = "";
+  try { id = game.settings.get(MODULE_ID, "defaultSection") || ""; } catch { /* нет настройки */ }
+  return sections.find(s => s.id === id) ?? sections[0] ?? null;
 }
+
+/** Секция сцены и откуда она: own — своя, folder — из папки, default — по умолчанию. */
+function resolveSection(scene, sections = getSections(), b = getBindings()) {
+  if (!sections.length) return { section: null, from: "none" };
+  const byId = (id) => (id ? sections.find(s => s.id === id) : null);
+  const own = byId(b[scene?.id]);
+  if (own) return { section: own, from: "own" };
+  for (let f = scene?.folder; f; f = f.folder) {
+    const s = byId(b[folderKey(f.id)]);
+    if (s) return { section: s, from: "folder", folder: f };
+  }
+  return { section: getDefaultSection(sections), from: "default" };
+}
+
+function getSectionForScene(scene) { return resolveSection(scene).section; }
 
 // ═══════════════════════════════════════════════════════════════
 //  КЭШ ИЗОБРАЖЕНИЙ
@@ -416,190 +430,473 @@ const ELS = {
 // ═══════════════════════════════════════════════════════════════
 //  ГЛАВНОЕ ОКНО НАСТРОЕК
 // ═══════════════════════════════════════════════════════════════
+// Слева — секции плитками с артом, справа — сцены деревом папок Foundry.
+// Секцию можно дать сцене, папке (сцены внутри берут её сами) или сделать
+// секцией по умолчанию. Всё, кроме параметров показа, сохраняется сразу.
+const COLLAPSE_KEY = "els.collapsedFolders";
+const IMG_EXT = [".webp", ".jpg", ".jpeg", ".png", ".gif", ".avif", ".svg"];
+
+function cover(sec) { return sec?.images?.[0] ?? ""; }
+function swatch(sec) {
+  const src = cover(sec);
+  return src ? `<img class="els-sw" src="${esc(src)}" onerror="this.style.visibility='hidden'" />`
+             : `<span class="els-sw els-sw-empty"></span>`;
+}
+function sectionOptions(sections, selected, emptyLabel) {
+  return [
+    `<option value="">${esc(emptyLabel)}</option>`,
+    ...sections.map(s => `<option value="${esc(s.id)}" ${s.id === selected ? "selected" : ""}>${esc(s.name || L("Untitled"))}</option>`),
+  ].join("");
+}
+/** Секция папки по цепочке родителей (без секции по умолчанию). */
+function folderSection(folder, sections, b) {
+  for (let f = folder; f; f = f.folder) {
+    const s = sections.find(x => x.id === b[folderKey(f.id)]);
+    if (s) return { section: s, folder: f };
+  }
+  return null;
+}
+function treeCount(node) {
+  return node.entries.length + node.children.reduce((n, c) => n + treeCount(c), 0);
+}
+
 class ELSSectionsApp extends foundry.applications.api.ApplicationV2 {
-  constructor(options = {}) { super(options); this._tab = "sections"; }
+  constructor(options = {}) {
+    super(options);
+    this._filter  = "all";   // all | none | id секции
+    this._q       = "";      // строка поиска
+    this._view    = "scenes"; // scenes | params
+    this._checked = new Set();
+    this._bulk    = "";
+    this._last    = null;    // последняя отмеченная сцена — для Shift
+    try { this._collapsed = new Set(JSON.parse(localStorage.getItem(COLLAPSE_KEY) || "[]")); }
+    catch { this._collapsed = new Set(); }
+  }
 
   static DEFAULT_OPTIONS = {
     id:  "els-sections-app",
     tag: "div",
-    window: { title: "Epic Loading Screens", icon: "fas fa-layer-group" },
-    position: { width: 780, height: 620 },
+    window: { title: "ELS.ModuleName", icon: "fas fa-photo-film", resizable: true },
+    position: { width: 960, height: 700 },
     actions: {
-      switchTab:     ELSSectionsApp._onSwitchTab,
-      addSection:    ELSSectionsApp._onAddSection,
-      deleteSection: ELSSectionsApp._onDeleteSection,
-      editSection:   ELSSectionsApp._onEditSection,
-      saveBindings:  ELSSectionsApp._onSaveBindings,
-      saveGlobal:    ELSSectionsApp._onSaveGlobal,
+      addSection:   ELSSectionsApp._onAddSection,
+      editSection:  ELSSectionsApp._onEditSection,
+      makeDefault:  ELSSectionsApp._onMakeDefault,
+      pickFilter:   ELSSectionsApp._onPickFilter,
+      toggleFolder: ELSSectionsApp._onToggleFolder,
+      collapseAll:  ELSSectionsApp._onCollapseAll,
+      toggleParams: ELSSectionsApp._onToggleParams,
+      bulkAssign:   ELSSectionsApp._onBulkAssign,
+      bulkClear:    ELSSectionsApp._onBulkClear,
+      bulkNone:     ELSSectionsApp._onBulkNone,
+      saveGlobal:   ELSSectionsApp._onSaveGlobal,
     },
   };
 
-  _renderSectionsTab() {
-    const sections = getSections();
-    const rows = sections.length
-      ? sections.map(sec => `
-          <div class="els-sec-row" data-id="${sec.id}">
-            <div class="els-sec-preview">
-              ${sec.images?.[0]
-                ? `<img src="${sec.images[0]}" onerror="this.style.opacity='0.2'" />`
-                : `<div class="els-sec-no-img"><i class="fas fa-image"></i></div>`}
-            </div>
-            <div class="els-sec-info">
-              <div class="els-sec-name">${esc(sec.name || L("Untitled"))}</div>
-              <div class="els-sec-meta">
-                <span><i class="fas fa-images"></i> ${LF("ImagesCount", { n: sec.images?.length ?? 0 })}</span>
-                <span><i class="fas fa-scroll"></i> ${LF("TipsCount", { n: sec.tips?.length ?? 0 })}</span>
-              </div>
-            </div>
-            <div class="els-sec-actions">
-              <button data-action="editSection" data-id="${sec.id}">
-                <i class="fas fa-edit"></i> ${L("Edit")}
-              </button>
-              <button data-action="deleteSection" data-id="${sec.id}" class="els-btn-danger">
-                <i class="fas fa-trash"></i>
-              </button>
-            </div>
-          </div>`).join("")
-      : `<div class="els-empty"><i class="fas fa-layer-group"></i><p>${L("NoSections")}</p></div>`;
+  /* ── Данные ─────────────────────────────────────────────── */
 
-    return `
-      <div class="els-tab-toolbar">
-        <button data-action="addSection" class="els-btn-add">
-          <i class="fas fa-plus"></i> ${L("AddSection")}
-        </button>
-      </div>
-      <div class="els-tab-body" id="els-sections-list">${rows}</div>`;
+  _ctx() {
+    const sections = getSections();
+    const b = getBindings();
+    const def = getDefaultSection(sections);
+    const eff = new Map();
+    for (const sc of game.scenes?.contents ?? []) eff.set(sc.id, resolveSection(sc, sections, b));
+    const counts = new Map();
+    let unbound = 0;
+    for (const r of eff.values()) {
+      if (r.section) counts.set(r.section.id, (counts.get(r.section.id) ?? 0) + 1);
+      if (r.from !== "own" && r.from !== "folder") unbound++;
+    }
+    return { sections, b, def, eff, counts, unbound, total: eff.size };
   }
 
-  _renderBindingsTab() {
-    const sections = getSections();
-    const bindings = getBindings();
-    const scenes   = game.scenes?.contents ?? [];
+  /* ── Левая колонка: секции ──────────────────────────────── */
 
-    if (!sections.length) return `
-      <div class="els-empty" style="padding:40px">
-        <i class="fas fa-exclamation-circle"></i>
-        <p>${L("CreateSectionFirst")}</p>
-      </div>`;
-
-    const rows = scenes.map(sc => {
-      const bound = bindings[sc.id] ?? "";
-      const opts  = [
-        `<option value="">${L("FirstByDefault")}</option>`,
-        ...sections.map(s =>
-          `<option value="${s.id}" ${bound === s.id ? "selected" : ""}>${esc(s.name)}</option>`),
-      ].join("");
-      const thumb = sc.thumb
-        ? `<img class="els-scene-thumb" src="${sc.thumb}" onerror="this.style.display='none'" />`
-        : `<div class="els-scene-thumb els-sec-no-img"><i class="fas fa-map"></i></div>`;
+  _renderLeft(ctx) {
+    const tiles = ctx.sections.map(sec => {
+      const isDef = ctx.def?.id === sec.id;
+      const src = cover(sec);
       return `
-        <div class="els-bind-row">
-          ${thumb}
-          <span class="els-bind-name" title="${sc.name}">${sc.name}</span>
-          <select class="els-bind-select" data-scene-id="${sc.id}">${opts}</select>
+        <div class="els-tile ${this._filter === sec.id ? "on" : ""}" data-action="pickFilter" data-filter="${esc(sec.id)}" data-drop="${esc(sec.id)}">
+          ${src ? `<img class="els-tile-img" src="${esc(src)}" onerror="this.remove()" />` : `<i class="els-tile-ph fas fa-image"></i>`}
+          ${isDef ? `<span class="els-tile-def" data-tooltip="${esc(L("DefaultHint"))}">★ ${esc(L("Default"))}</span>` : ""}
+          <span class="els-tile-btns">
+            ${isDef ? "" : `<button type="button" data-action="makeDefault" data-id="${esc(sec.id)}" data-tooltip="${esc(L("MakeDefault"))}"><i class="fas fa-star"></i></button>`}
+            <button type="button" data-action="editSection" data-id="${esc(sec.id)}" data-tooltip="${esc(L("Edit"))}"><i class="fas fa-pen"></i></button>
+          </span>
+          <div class="els-tile-name">${esc(sec.name || L("Untitled"))}</div>
+          <div class="els-tile-meta">
+            <span data-tooltip="${esc(L("ScenesTip"))}"><i class="fas fa-map"></i> ${ctx.counts.get(sec.id) ?? 0}</span>
+            <span data-tooltip="${esc(L("ImagesTip"))}"><i class="fas fa-images"></i> ${sec.images?.length ?? 0}</span>
+            <span data-tooltip="${esc(L("TipsTip"))}"><i class="fas fa-scroll"></i> ${sec.tips?.length ?? 0}</span>
+          </div>
         </div>`;
     }).join("");
 
     return `
-      <div class="els-tab-toolbar">
-        <span class="els-tab-hint"><i class="fas fa-info-circle"></i> ${L("BindingsHint")}</span>
-        <button data-action="saveBindings" class="els-btn-save" style="margin-left:auto">
-          <i class="fas fa-save"></i> ${L("SaveBindings")}
-        </button>
-      </div>
-      <div class="els-tab-body">${rows || `<div class="els-empty"><p>${L("NoScenes")}</p></div>`}</div>`;
+      <aside class="els-left">
+        <div class="els-left-head">
+          <span>${esc(L("Sections"))}</span>
+          <button type="button" class="els-link" data-action="addSection"><i class="fas fa-plus"></i> ${esc(L("NewSectionBtn"))}</button>
+        </div>
+        <div class="els-flt ${this._filter === "all" ? "on" : ""}" data-action="pickFilter" data-filter="all">
+          <span>${esc(L("AllScenes"))}</span><b>${ctx.total}</b>
+        </div>
+        <div class="els-flt els-flt-warn ${this._filter === "none" ? "on" : ""}" data-action="pickFilter" data-filter="none" data-tooltip="${esc(L("UnboundHint"))}">
+          <span>${esc(L("Unbound"))}</span><b>${ctx.unbound}</b>
+        </div>
+        ${tiles || `<div class="els-first"><i class="fas fa-layer-group"></i><p>${esc(L("CreateFirst"))}</p>
+          <button type="button" class="els-btn" data-action="addSection"><i class="fas fa-plus"></i> ${esc(L("AddSection"))}</button></div>`}
+      </aside>`;
   }
 
-  _renderParamsTab() {
+  /* ── Правая часть: сцены деревом папок ──────────────────── */
+
+  _renderScene(sc, depth, ctx) {
+    const r = ctx.eff.get(sc.id);
+    const own = r.from === "own";
+    const empty = r.from === "folder" ? LF("FromFolder", { name: r.section.name || L("Untitled") })
+                : r.section ? LF("ByDefault", { name: r.section.name || L("Untitled") }) : "—";
+    const checked = this._checked.has(sc.id);
+    const thumb = sc.thumb
+      ? `<img class="els-th" src="${esc(sc.thumb)}" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('i'),{className:'els-th fas fa-map'}))" />`
+      : `<i class="els-th fas fa-map"></i>`;
+    return `
+      <div class="els-row ${checked ? "chk" : ""} ${own ? "own" : `from-${r.from}`}" draggable="true"
+           data-scene="${esc(sc.id)}" data-name="${esc(sc.name.toLowerCase())}" data-eff="${esc(r.section?.id ?? "")}" data-from="${r.from}"
+           style="--d:${depth}">
+        <input type="checkbox" class="els-cb" data-scene-cb="${esc(sc.id)}" ${checked ? "checked" : ""} />
+        ${thumb}
+        <span class="els-row-name" title="${esc(sc.name)}">${esc(sc.name)}${sc.active ? ` <i class="fas fa-bullseye els-active" data-tooltip="${esc(L("ActiveScene"))}"></i>` : ""}</span>
+        <span class="els-pick">${swatch(r.section)}
+          <select class="els-sel ${own ? "own" : ""}" data-bind="${esc(sc.id)}">${sectionOptions(ctx.sections, own ? r.section.id : "", empty)}</select>
+        </span>
+      </div>`;
+  }
+
+  _renderFolder(node, depth, ctx) {
+    const f = node.folder;
+    const open = !this._collapsed.has(f.id);
+    const own = ctx.sections.find(s => s.id === ctx.b[folderKey(f.id)]);
+    const up = folderSection(f.folder, ctx.sections, ctx.b);
+    const empty = up ? LF("FromParent", { name: up.section.name || L("Untitled") }) : L("FolderNone");
+    const body = [
+      ...node.children.map(c => this._renderFolder(c, depth + 1, ctx)),
+      ...node.entries.map(sc => this._renderScene(sc, depth + 1, ctx)),
+    ].join("");
+    return `
+      <div class="els-folder" data-folder="${esc(f.id)}">
+        <div class="els-fold-head ${own ? "own" : ""}" draggable="true" data-drag-folder="${esc(f.id)}" style="--d:${depth}">
+          <input type="checkbox" class="els-cb" data-folder-cb="${esc(f.id)}" data-tooltip="${esc(L("SelectFolder"))}" />
+          <a class="els-fold-tw" data-action="toggleFolder" data-folder="${esc(f.id)}"><i class="fas fa-caret-${open ? "down" : "right"}"></i></a>
+          <i class="fas fa-folder${open ? "-open" : ""} els-fold-ico" ${f.color ? `style="color:${esc(f.color.css ?? f.color)}"` : ""}></i>
+          <span class="els-fold-name" data-action="toggleFolder" data-folder="${esc(f.id)}">${esc(f.name)}</span>
+          <span class="els-cnt">${treeCount(node)}</span>
+          <span class="els-pick">${swatch(own ?? up?.section)}
+            <select class="els-sel ${own ? "own" : ""}" data-bind="${esc(folderKey(f.id))}">${sectionOptions(ctx.sections, own?.id ?? "", empty)}</select>
+          </span>
+        </div>
+        <div class="els-fold-body">${body}</div>
+      </div>`;
+  }
+
+  _renderScenes(ctx) {
+    const tree = game.scenes?.tree;
+    let list = "";
+    if (tree) {
+      list = tree.children.map(c => this._renderFolder(c, 0, ctx)).join("");
+      const loose = tree.entries.map(sc => this._renderScene(sc, tree.children.length ? 1 : 0, ctx)).join("");
+      if (loose && tree.children.length) {
+        list += `
+          <div class="els-folder els-loose" data-folder="__root">
+            <div class="els-fold-head" style="--d:0">
+              <span class="els-cb-pad"></span>
+              <a class="els-fold-tw" data-action="toggleFolder" data-folder="__root"><i class="fas fa-caret-${this._collapsed.has("__root") ? "right" : "down"}"></i></a>
+              <span class="els-fold-name" data-action="toggleFolder" data-folder="__root">${esc(L("NoFolderGroup"))}</span>
+              <span class="els-cnt">${tree.entries.length}</span>
+            </div>
+            <div class="els-fold-body">${loose}</div>
+          </div>`;
+      } else list += loose;
+    } else {
+      list = (game.scenes?.contents ?? []).map(sc => this._renderScene(sc, 0, ctx)).join("");
+    }
+
+    const n = this._checked.size;
+    const foot = n ? `
+      <div class="els-foot">
+        <span>${esc(LF("Selected", { n }))}</span>
+        <select class="els-sel own els-bulk-sel">${sectionOptions(ctx.sections, this._bulk, L("PickSection"))}</select>
+        <button type="button" class="els-btn" data-action="bulkAssign">${esc(L("Assign"))}</button>
+        <button type="button" class="els-btn ghost" data-action="bulkClear" data-tooltip="${esc(L("ClearOwnHint"))}">${esc(L("ClearOwn"))}</button>
+        <a class="els-link els-foot-x" data-action="bulkNone"><i class="fas fa-xmark"></i> ${esc(L("Deselect"))}</a>
+      </div>` : `<div class="els-hint-line">${esc(L("ScenesHint"))}</div>`;
+
+    return `
+      <section class="els-right">
+        <div class="els-list">${list || `<div class="els-empty"><p>${esc(L("NoScenes"))}</p></div>`}
+          <div class="els-empty els-nomatch" hidden><p>${esc(L("NoMatches"))}</p></div>
+        </div>
+        ${foot}
+      </section>`;
+  }
+
+  _renderParams() {
     const fadeMs   = game.settings.get(MODULE_ID, "fadeMs")    ?? DEFAULT_FADE_MS;
     const minSecs  = game.settings.get(MODULE_ID, "minSecs")   ?? DEFAULT_MIN_SECS;
     const showTips = game.settings.get(MODULE_ID, "showTips")  ?? DEFAULT_SHOW_TIPS;
     const prefix   = game.settings.get(MODULE_ID, "tipPrefix") || defaultTipPrefix();
-
     return `
-      <div class="els-tab-body" style="padding:18px 22px">
-        <div class="els-field-row">
-          <label>${L("TipPrefixLabel")}</label>
-          <input id="g-prefix" type="text" value="${prefix}" />
+      <section class="els-right els-params">
+        <h3><i class="fas fa-sliders-h"></i> ${esc(L("Params"))}</h3>
+        <div class="els-field-row"><label>${esc(L("TipPrefixLabel"))}</label><input id="g-prefix" type="text" value="${esc(prefix)}" /></div>
+        <div class="els-field-row"><label>${esc(L("MinTime"))}</label><input id="g-min-secs" type="number" value="${minSecs}" min="0" max="30" step="0.5" /></div>
+        <div class="els-field-row"><label>${esc(L("FadeSpeed"))}</label><input id="g-fade-ms" type="number" value="${fadeMs}" min="100" max="3000" step="100" /></div>
+        <label class="els-checkbox-row"><input id="g-show-tips" type="checkbox" ${showTips ? "checked" : ""} /> ${esc(L("ShowTips"))}</label>
+        <div class="els-params-btns">
+          <button type="button" class="els-btn ghost" data-action="toggleParams"><i class="fas fa-arrow-left"></i> ${esc(L("Back"))}</button>
+          <button type="button" class="els-btn" data-action="saveGlobal"><i class="fas fa-save"></i> ${esc(L("Save"))}</button>
         </div>
-        <div class="els-field-row">
-          <label>${L("MinTime")}</label>
-          <input id="g-min-secs" type="number" value="${minSecs}" min="0" max="30" step="0.5" />
-        </div>
-        <div class="els-field-row">
-          <label>${L("FadeSpeed")}</label>
-          <input id="g-fade-ms" type="number" value="${fadeMs}" min="100" max="3000" step="100" />
-        </div>
-        <label class="els-checkbox-row">
-          <input id="g-show-tips" type="checkbox" ${showTips ? "checked" : ""} />
-          ${L("ShowTips")}
-        </label>
-        <div style="margin-top:18px;display:flex;justify-content:flex-end">
-          <button data-action="saveGlobal" class="els-btn-save">
-            <i class="fas fa-save"></i> ${L("Save")}
-          </button>
-        </div>
-      </div>`;
+      </section>`;
   }
 
   async _renderHTML(context, options) {
-    const tabs = [
-      { id: "sections", icon: "fas fa-layer-group", label: L("TabSections") },
-      { id: "bindings", icon: "fas fa-link",         label: L("TabBindings") },
-      { id: "params",   icon: "fas fa-sliders-h",    label: L("TabParams")   },
-    ];
-    const nav = tabs.map(t => `
-      <button class="els-tab-btn ${this._tab === t.id ? "active" : ""}"
-              data-action="switchTab" data-tab="${t.id}">
-        <i class="${t.icon}"></i> ${t.label}
-      </button>`).join("");
-
-    let body = "";
-    if (this._tab === "sections") body = this._renderSectionsTab();
-    if (this._tab === "bindings") body = this._renderBindingsTab();
-    if (this._tab === "params")   body = this._renderParamsTab();
-
+    const ctx = this._ctx();
+    // Секцию удалили — фильтр по ней больше не имеет смысла.
+    if (!["all", "none"].includes(this._filter) && !ctx.sections.some(s => s.id === this._filter)) this._filter = "all";
     const wrap = document.createElement("div");
+    wrap.className = "els-app";
     wrap.innerHTML = `
-      <div class="els-config-wrap">
-        <nav class="els-tabs-nav">${nav}</nav>
-        <div class="els-tab-content">${body}</div>
+      <div class="els-bar">
+        <label class="els-search"><i class="fas fa-magnifying-glass"></i>
+          <input type="search" class="els-q" value="${esc(this._q)}" placeholder="${esc(L("Search"))}" /></label>
+        <button type="button" class="els-pill ${this._filter === "all" ? "on" : ""}" data-action="pickFilter" data-filter="all">${esc(L("AllScenes"))}</button>
+        <button type="button" class="els-pill ${this._filter === "none" ? "on" : ""}" data-action="pickFilter" data-filter="none">${esc(L("Unbound"))} · ${ctx.unbound}</button>
+        <button type="button" class="els-ico" data-action="collapseAll" data-tooltip="${esc(L("CollapseAll"))}"><i class="fas fa-up-down"></i></button>
+        <button type="button" class="els-ico ${this._view === "params" ? "on" : ""}" data-action="toggleParams" data-tooltip="${esc(L("Params"))}"><i class="fas fa-gear"></i></button>
+      </div>
+      <div class="els-body">
+        ${this._renderLeft(ctx)}
+        ${this._view === "params" ? this._renderParams() : this._renderScenes(ctx)}
       </div>`;
     return wrap;
   }
 
-  _replaceHTML(result, content, options) { content.replaceChildren(...result.childNodes); }
+  _replaceHTML(result, content, options) {
+    // Перерисовка не должна сбрасывать прокрутку длинного списка.
+    const list = content.querySelector(".els-list")?.scrollTop ?? 0;
+    const left = content.querySelector(".els-left")?.scrollTop ?? 0;
+    content.replaceChildren(result);
+    const l = content.querySelector(".els-list"); if (l) l.scrollTop = list;
+    const a = content.querySelector(".els-left"); if (a) a.scrollTop = left;
+  }
 
-  static _onSwitchTab(e, t) { this._tab = t.dataset.tab; this.render({ force: true }); }
+  _onRender(context, options) {
+    super._onRender?.(context, options);
+    this._applyFilter();
+  }
+
+  /** Поиск, фильтр по секции и свёрнутые папки — без перерисовки. */
+  _applyFilter() {
+    const root = this.element;
+    if (!root?.querySelector(".els-list")) return;
+    const q = this._q.trim().toLowerCase();
+    const f = this._filter;
+    const filtering = !!q || f !== "all";
+    let shown = 0;
+    for (const row of root.querySelectorAll(".els-row")) {
+      const okQ = !q || row.dataset.name.includes(q);
+      const okF = f === "all" || (f === "none" ? (row.dataset.from !== "own" && row.dataset.from !== "folder") : row.dataset.eff === f);
+      row.hidden = !(okQ && okF);
+      if (!row.hidden) shown++;
+    }
+    for (const fold of root.querySelectorAll(".els-folder")) {
+      const id = fold.dataset.folder;
+      const body = fold.querySelector(":scope > .els-fold-body");
+      if (filtering) {
+        fold.hidden = !fold.querySelector(".els-row:not([hidden])");
+        if (body) body.hidden = false;
+      } else {
+        fold.hidden = false;
+        if (body) body.hidden = this._collapsed.has(id);
+      }
+    }
+    const nm = root.querySelector(".els-nomatch");
+    if (nm) nm.hidden = shown > 0 || !root.querySelector(".els-row");
+  }
+
+  _visibleRows() {
+    return [...this.element.querySelectorAll(".els-row")].filter(r => r.offsetParent !== null);
+  }
+
+  async _bind(key, sectionId) {
+    const b = { ...getBindings() };
+    if (sectionId) b[key] = sectionId; else delete b[key];
+    await saveBindings(b);
+  }
+
+  _onFirstRender(context, options) {
+    super._onFirstRender?.(context, options);
+    const root = this.element;
+
+    root.addEventListener("input", (ev) => {
+      if (!ev.target.matches(".els-q")) return;
+      this._q = ev.target.value;
+      this._applyFilter();
+    });
+
+    root.addEventListener("change", async (ev) => {
+      const el = ev.target;
+      if (el.matches(".els-bulk-sel")) { this._bulk = el.value; return; }
+      if (el.matches("select[data-bind]")) {
+        await this._bind(el.dataset.bind, el.value);
+        return this.render();
+      }
+      if (el.matches("[data-folder-cb]")) {
+        const fold = el.closest(".els-folder");
+        for (const row of fold.querySelectorAll(".els-row")) {
+          if (row.hidden) continue;
+          if (el.checked) this._checked.add(row.dataset.scene); else this._checked.delete(row.dataset.scene);
+        }
+        return this.render();
+      }
+    });
+
+    root.addEventListener("click", (ev) => {
+      const cb = ev.target.closest("[data-scene-cb]");
+      if (!cb) return;
+      const id = cb.dataset.sceneCb;
+      const on = cb.checked;
+      if (ev.shiftKey && this._last) {
+        const rows = this._visibleRows().map(r => r.dataset.scene);
+        const a = rows.indexOf(this._last), z = rows.indexOf(id);
+        if (a >= 0 && z >= 0) for (const s of rows.slice(Math.min(a, z), Math.max(a, z) + 1)) on ? this._checked.add(s) : this._checked.delete(s);
+      }
+      on ? this._checked.add(id) : this._checked.delete(id);
+      this._last = id;
+      this.render();
+    });
+
+    // Перетаскивание сцен (или папки) на плитку секции.
+    root.addEventListener("dragstart", (ev) => {
+      const row = ev.target.closest?.(".els-row");
+      const head = ev.target.closest?.("[data-drag-folder]");
+      let data = null;
+      if (row) {
+        const id = row.dataset.scene;
+        data = { els: "scenes", ids: this._checked.has(id) ? [...this._checked] : [id] };
+      } else if (head) data = { els: "folder", id: head.dataset.dragFolder };
+      if (!data) return;
+      ev.dataTransfer.setData("text/plain", JSON.stringify(data));
+      ev.dataTransfer.effectAllowed = "link";
+      root.classList.add("els-dragging");
+    });
+    root.addEventListener("dragend", () => {
+      root.classList.remove("els-dragging");
+      root.querySelectorAll(".els-tile.drop").forEach(t => t.classList.remove("drop"));
+    });
+    root.addEventListener("dragover", (ev) => {
+      const tile = ev.target.closest?.("[data-drop]");
+      if (!tile) return;
+      ev.preventDefault();
+      root.querySelectorAll(".els-tile.drop").forEach(t => t !== tile && t.classList.remove("drop"));
+      tile.classList.add("drop");
+    });
+    root.addEventListener("drop", async (ev) => {
+      const tile = ev.target.closest?.("[data-drop]");
+      if (!tile) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      let data;
+      try { data = JSON.parse(ev.dataTransfer.getData("text/plain")); } catch { return; }
+      const sec = getSections().find(s => s.id === tile.dataset.drop);
+      if (!sec) return;
+      const b = { ...getBindings() };
+      if (data?.els === "scenes") {
+        for (const id of data.ids ?? []) if (game.scenes.get(id)) b[id] = sec.id;
+        await saveBindings(b);
+        ui.notifications.info(LF("Assigned", { name: sec.name || L("Untitled"), n: data.ids.length }));
+      } else if (data?.els === "folder") {
+        const folder = game.folders.get(data.id);
+        if (!folder) return;
+        b[folderKey(folder.id)] = sec.id;
+        await saveBindings(b);
+        ui.notifications.info(LF("FolderAssigned", { folder: folder.name, name: sec.name || L("Untitled") }));
+      } else return;
+      this.render();
+    });
+  }
+
+  /* ── Действия ───────────────────────────────────────────── */
 
   static async _onAddSection() {
     const sections = getSections();
     const s = { id: uid(), name: L("NewSection"), images: [], tips: [], prefix: "" };
     sections.push(s);
     await saveSections(sections);
+    this.render();
     new ELSSectionEditApp(s.id, this).render({ force: true });
   }
 
-  static async _onDeleteSection(e, t) {
-    const id = t.dataset.id;
-    const b = getBindings();
-    for (const k of Object.keys(b)) if (b[k] === id) delete b[k];
-    await saveBindings(b);
-    await saveSections(getSections().filter(s => s.id !== id));
-    this.render({ force: true });
-  }
-
   static _onEditSection(e, t) {
+    e.stopPropagation();
     new ELSSectionEditApp(t.dataset.id, this).render({ force: true });
   }
 
-  static async _onSaveBindings() {
-    const b = {};
-    this.element.querySelectorAll(".els-bind-select").forEach(sel => {
-      if (sel.value) b[sel.dataset.sceneId] = sel.value;
-    });
+  static async _onMakeDefault(e, t) {
+    e.stopPropagation();
+    await game.settings.set(MODULE_ID, "defaultSection", t.dataset.id);
+    this.render();
+  }
+
+  static _onPickFilter(e, t) {
+    this._filter = t.dataset.filter;
+    this._view = "scenes";
+    this.render();
+  }
+
+  static _onToggleFolder(e, t) {
+    const id = t.dataset.folder;
+    this._collapsed.has(id) ? this._collapsed.delete(id) : this._collapsed.add(id);
+    localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...this._collapsed]));
+    this.render();
+  }
+
+  static _onCollapseAll() {
+    const ids = [...this.element.querySelectorAll(".els-folder")].map(f => f.dataset.folder);
+    const allShut = ids.every(id => this._collapsed.has(id));
+    this._collapsed = allShut ? new Set() : new Set(ids);
+    localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...this._collapsed]));
+    this.render();
+  }
+
+  static _onToggleParams() {
+    this._view = this._view === "params" ? "scenes" : "params";
+    this.render();
+  }
+
+  static async _onBulkAssign() {
+    const sec = getSections().find(s => s.id === this._bulk);
+    if (!sec) return ui.notifications.warn(L("PickSectionFirst"));
+    const b = { ...getBindings() };
+    for (const id of this._checked) b[id] = sec.id;
     await saveBindings(b);
-    ui.notifications.info(L("BindingsSaved"));
+    ui.notifications.info(LF("Assigned", { name: sec.name || L("Untitled"), n: this._checked.size }));
+    this._checked.clear();
+    this.render();
+  }
+
+  static async _onBulkClear() {
+    const b = { ...getBindings() };
+    for (const id of this._checked) delete b[id];
+    await saveBindings(b);
+    this._checked.clear();
+    this.render();
+  }
+
+  static _onBulkNone() {
+    this._checked.clear();
+    this.render();
   }
 
   static async _onSaveGlobal() {
@@ -621,14 +918,22 @@ class ELSSectionEditApp extends foundry.applications.api.ApplicationV2 {
   static DEFAULT_OPTIONS = {
     id:  "els-section-edit",
     tag: "div",
-    window: { title: "ELS.EditSection", icon: "fas fa-edit" },
-    position: { width: 660, height: "auto" },
+    window: { title: "ELS.EditSection", icon: "fas fa-pen", resizable: true },
+    position: { width: 560, height: "auto" },
     actions: {
-      addImage:    ELSSectionEditApp._onAddImage,
-      removeImage: ELSSectionEditApp._onRemoveImage,
-      save:        ELSSectionEditApp._onSave,
+      addImage:      ELSSectionEditApp._onAddImage,
+      addFolder:     ELSSectionEditApp._onAddFolder,
+      removeImage:   ELSSectionEditApp._onRemoveImage,
+      makeDefault:   ELSSectionEditApp._onMakeDefault,
+      deleteSection: ELSSectionEditApp._onDeleteSection,
+      save:          ELSSectionEditApp._onSave,
     },
   };
+
+  get title() {
+    const sec = this._sec();
+    return sec ? LF("EditSectionTitle", { name: sec.name || L("Untitled") }) : L("EditSection");
+  }
 
   _sec() { return getSections().find(s => s.id === this.sectionId) ?? null; }
 
@@ -638,51 +943,56 @@ class ELSSectionEditApp extends foundry.applications.api.ApplicationV2 {
     // Набранное, но ещё не сохранённое (добавили/убрали картинку) — не терять.
     const d = this._draft ?? { name: sec.name ?? "", prefix: sec.prefix ?? "", tips: (sec.tips ?? []).join("\n") };
 
-    const imgRows = sec.images?.length
-      ? sec.images.map((src, i) => `
-          <div class="els-img-row" data-index="${i}">
-            <img class="els-img-thumb" src="${esc(src)}" onerror="this.style.opacity='0.2'" />
-            <span class="els-img-path" title="${esc(src)}">${esc(src)}</span>
-            <button type="button" data-action="removeImage" data-index="${i}">
-              <i class="fas fa-trash"></i>
-            </button>
-          </div>`).join("")
-      : `<div class="els-empty-small">${L("NoImages")}</div>`;
+    const imgs = (sec.images ?? []).map((src, i) => `
+      <div class="els-img" title="${esc(src)}">
+        <img src="${esc(src)}" loading="lazy" onerror="this.classList.add('bad')" />
+        <button type="button" data-action="removeImage" data-index="${i}" data-tooltip="${esc(L("Remove"))}"><i class="fas fa-xmark"></i></button>
+      </div>`).join("");
+
+    const sections = getSections();
+    const isDef = getDefaultSection(sections)?.id === sec.id;
+    const b = getBindings();
+    const used = (game.scenes?.contents ?? []).filter(sc => resolveSection(sc, sections, b).section?.id === sec.id);
+    const names = used.slice(0, 3).map(sc => `<b>${esc(sc.name)}</b>`).join(", ");
+    const more = used.length > 3 ? " " + esc(LF("UsedInMore", { n: used.length - 3 })) : "";
 
     const wrap = document.createElement("div");
+    wrap.className = "els-app els-edit";
     wrap.innerHTML = `
-      <div class="els-config-wrap">
-        <section class="els-section">
-          <h3><i class="fas fa-tag"></i> ${L("SectionName")}</h3>
-          <input id="els-sec-name" type="text" value="${esc(d.name)}" placeholder="${L("SectionNamePlaceholder")}" />
-        </section>
-        <section class="els-section">
-          <h3><i class="fas fa-images"></i> ${L("ImagesHeader")}</h3>
-          <p class="els-hint">${L("ImagesHint")}</p>
-          <div id="els-img-list">${imgRows}</div>
-          <button type="button" data-action="addImage" class="els-btn-add">
-            <i class="fas fa-plus"></i> ${L("AddImage")}
-          </button>
-        </section>
-        <section class="els-section">
-          <h3><i class="fas fa-scroll"></i> ${L("TipsHeader")}</h3>
-          <p class="els-hint">${L("TipsHint")}</p>
-          <div class="els-field-row">
-            <label>${L("TipPrefixShort")}</label>
-            <input id="els-sec-prefix" type="text" value="${esc(d.prefix)}" placeholder="${L("DefaultTipPrefix")}" />
-          </div>
-          <textarea id="els-sec-tips" rows="7" placeholder="${L("TipsPlaceholder")}">${esc(d.tips)}</textarea>
-        </section>
-        <div class="els-footer">
-          <button type="button" data-action="save" class="els-btn-save">
-            <i class="fas fa-save"></i> ${L("Save")}
-          </button>
+      <div class="els-edit-body">
+        <label class="els-cap">${esc(L("SectionName"))}</label>
+        <input id="els-sec-name" type="text" value="${esc(d.name)}" placeholder="${esc(L("SectionNamePlaceholder"))}" />
+
+        <label class="els-cap">${esc(L("ImagesHeader"))} · ${sec.images?.length ?? 0}</label>
+        <p class="els-hint">${esc(L("ImagesHint"))}</p>
+        ${imgs ? `<div class="els-img-grid">${imgs}</div>` : ""}
+        <div class="els-img-adds">
+          <button type="button" class="els-img-add" data-action="addImage"><i class="fas fa-plus"></i> ${esc(L("AddImage"))}</button>
+          <button type="button" class="els-img-add" data-action="addFolder"><i class="fas fa-folder-plus"></i> ${esc(L("AddFolder"))}</button>
         </div>
+
+        <label class="els-cap">${esc(L("TipsHeader"))}</label>
+        <p class="els-hint">${L("TipsHint")}</p>
+        <div class="els-field-row">
+          <label>${esc(L("TipPrefixShort"))}</label>
+          <input id="els-sec-prefix" type="text" value="${esc(d.prefix)}" placeholder="${esc(L("DefaultTipPrefix"))}" />
+        </div>
+        <textarea id="els-sec-tips" rows="6" placeholder="${L("TipsPlaceholder")}">${esc(d.tips)}</textarea>
+
+        <div class="els-used">
+          ${used.length ? `${esc(L("UsedIn"))} ${names}${more}` : esc(L("UsedNowhere"))}
+          ${isDef ? ` · <span class="els-def-on">★ ${esc(L("IsDefault"))}</span>`
+                  : ` · <a class="els-link" data-action="makeDefault">★ ${esc(L("MakeDefault"))}</a>`}
+        </div>
+      </div>
+      <div class="els-edit-foot">
+        <button type="button" class="els-btn ghost danger" data-action="deleteSection"><i class="fas fa-trash"></i> ${esc(L("DeleteSection"))}</button>
+        <button type="button" class="els-btn" data-action="save"><i class="fas fa-save"></i> ${esc(L("Save"))}</button>
       </div>`;
     return wrap;
   }
 
-  _replaceHTML(result, content, options) { content.replaceChildren(...result.childNodes); }
+  _replaceHTML(result, content, options) { content.replaceChildren(result); }
 
   /** Запомнить поля формы перед перерисовкой. */
   _keepDraft() {
@@ -695,21 +1005,53 @@ class ELSSectionEditApp extends foundry.applications.api.ApplicationV2 {
     };
   }
 
-  static async _onAddImage(e, t) {
+  async _addImages(paths) {
+    const sections = getSections();
+    const sec = sections.find(s => s.id === this.sectionId);
+    if (!sec) return 0;
+    const have = new Set(sec.images ??= []);
+    const fresh = paths.filter(p => p && !have.has(p));
+    if (!fresh.length) return 0;
+    sec.images.push(...fresh);
+    await saveSections(sections);
+    this._keepDraft();
+    this.render({ force: true });
+    this.parentApp?.render();
+    return fresh.length;
+  }
+
+  static async _onAddImage() {
     const app = this;
     const FP = foundry.applications.apps.FilePicker.implementation;
     new FP({
       type: "image", current: "",
       callback: async (path) => {
         if (!path) return;
-        const sections = getSections();
-        const sec = sections.find(s => s.id === app.sectionId);
-        if (!sec) return;
-        if (sec.images?.includes(path)) { ui.notifications.warn(L("AlreadyAdded")); return; }
-        (sec.images ??= []).push(path);
-        await saveSections(sections);
-        app._keepDraft();
-        app.render({ force: true });
+        if (!(await app._addImages([path]))) ui.notifications.warn(L("AlreadyAdded"));
+      },
+    }).render(true);
+  }
+
+  static async _onAddFolder() {
+    const app = this;
+    const FP = foundry.applications.apps.FilePicker.implementation;
+    new FP({
+      type: "folder", current: "",
+      callback: async (path, picker) => {
+        if (!path) return;
+        try {
+          const source = picker?.activeSource || "data";
+          // ui/… и прочее из ядра лежит в «public», а не в «data»
+          const res = await FP.browse(source, path, { extensions: IMG_EXT })
+            .catch(err => (source === "data" ? FP.browse("public", path, { extensions: IMG_EXT }) : Promise.reject(err)));
+          const files = (res?.files ?? []).filter(f => IMG_EXT.some(x => f.toLowerCase().split("?")[0].endsWith(x)));
+          const n = await app._addImages(files);
+          if (n) ui.notifications.info(LF("AddFolderDone", { n }));
+          else ui.notifications.warn(L("FolderEmpty"));
+        } catch (err) {
+          console.warn("[ELS] папка картинок", err);
+          ui.notifications.error(L("FolderError"));
+        }
       },
     }).render(true);
   }
@@ -722,6 +1064,31 @@ class ELSSectionEditApp extends foundry.applications.api.ApplicationV2 {
     await saveSections(sections);
     this._keepDraft();
     this.render({ force: true });
+    this.parentApp?.render();
+  }
+
+  static async _onMakeDefault() {
+    await game.settings.set(MODULE_ID, "defaultSection", this.sectionId);
+    this._keepDraft();
+    this.render({ force: true });
+    this.parentApp?.render();
+  }
+
+  static async _onDeleteSection() {
+    const sec = this._sec();
+    if (!sec) return this.close();
+    const ok = await foundry.applications.api.DialogV2.confirm({
+      window: { title: L("DeleteSection") },
+      content: `<p>${esc(LF("DeleteConfirm", { name: sec.name || L("Untitled") }))}</p>`,
+    });
+    if (!ok) return;
+    const b = { ...getBindings() };
+    for (const k of Object.keys(b)) if (b[k] === sec.id) delete b[k];
+    await saveBindings(b);
+    await saveSections(getSections().filter(s => s.id !== sec.id));
+    if (game.settings.get(MODULE_ID, "defaultSection") === sec.id) await game.settings.set(MODULE_ID, "defaultSection", "");
+    this.parentApp?.render();
+    this.close();
   }
 
   static async _onSave(e, t) {
@@ -750,6 +1117,7 @@ Hooks.once("init", () => {
   // ГМ правит секции посреди игры — у игроков кэш сбрасывается, иначе старые до F5
   reg("sections",  String,  "[]", () => { _cache.sections = null; ELSCache.preloadAll(); });
   reg("bindings",  String,  "{}", () => { _cache.bindings = null; });
+  reg("defaultSection", String, ""); // пусто = первая секция
   reg("tipPrefix", String,  ""); // пусто = локализованный заголовок по умолчанию
   reg("fadeMs",    Number,  DEFAULT_FADE_MS);
   reg("minSecs",   Number,  DEFAULT_MIN_SECS);

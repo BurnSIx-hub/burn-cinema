@@ -241,158 +241,240 @@
 }
 
 /* ═══════════════════════════════════════════════════════════
-   UI НАСТРОЕК
+   UI НАСТРОЕК — только внутри окон модуля (#els-sections-app,
+   #els-section-edit), чтобы не задевать чужие окна.
    ═══════════════════════════════════════════════════════════ */
 
-.els-config-wrap { display: flex; flex-direction: column; height: 100%; }
-
-/* Вкладки */
-.els-tabs-nav {
-  display: flex;
-  border-bottom: 2px solid rgba(0,0,0,0.12);
-  background: rgba(0,0,0,0.03);
-  padding: 0 12px;
-  gap: 2px;
-  flex-shrink: 0;
+:is(#els-sections-app, #els-section-edit) {
+  --els-bg: #14121c;
+  --els-panel: #1c1a26;
+  --els-row: #232030;
+  --els-row2: #2a2738;
+  --els-line: #3a3550;
+  --els-text: #e8e4f0;
+  --els-dim: #9a94ad;
+  --els-gold: #c9a84c;
+  --els-gold2: #e8d5a3;
+  --els-warn: #d9822b;
+  --els-sel: #3b2f14;
 }
-.els-tab-btn {
-  padding: 10px 18px;
-  background: none;
-  border: none;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -2px;
-  font-size: 13px;
-  color: #666;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  transition: color 0.15s;
-  white-space: nowrap;
-}
-.els-tab-btn:hover { color: #333; }
-.els-tab-btn.active { color: #2874a6; border-bottom-color: #2874a6; font-weight: 600; }
-
-.els-tab-content { display: flex; flex-direction: column; flex: 1; overflow: hidden; }
-.els-tab-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 16px;
-  border-bottom: 1px solid rgba(0,0,0,0.10);
-  background: rgba(0,0,0,0.02);
-  flex-shrink: 0;
-}
-.els-tab-hint { font-size: 12px; color: #777; display: flex; align-items: center; gap: 6px; }
-.els-tab-body { overflow-y: auto; flex: 1; padding: 10px 16px; }
-
-/* Список секций */
-.els-sec-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border: 1px solid rgba(0,0,0,0.10);
-  border-radius: 6px;
-  margin-bottom: 8px;
-  background: #fff;
-  transition: box-shadow 0.15s;
-}
-.els-sec-row:hover { box-shadow: 0 2px 8px rgba(0,0,0,0.10); }
-
-.els-sec-preview {
-  width: 72px; height: 48px;
-  flex-shrink: 0;
-  border-radius: 4px;
+:is(#els-sections-app, #els-section-edit) .window-content {
+  padding: 0;
+  background: var(--els-bg);
+  color: var(--els-text);
   overflow: hidden;
-  background: #eee;
 }
-.els-sec-preview img { width: 100%; height: 100%; object-fit: cover; }
-.els-sec-no-img {
-  width: 100%; height: 100%;
-  display: flex; align-items: center; justify-content: center;
-  color: #bbb; font-size: 18px;
+:is(#els-sections-app, #els-section-edit) .els-app {
+  display: flex; flex-direction: column; height: 100%; min-height: 0;
+  font-size: 13px; color: var(--els-text);
+}
+:is(#els-sections-app, #els-section-edit) .els-app [hidden] { display: none !important; }
+
+/* Кнопки и поля */
+:is(#els-sections-app, #els-section-edit) .els-app button { line-height: normal; }
+:is(#els-sections-app, #els-section-edit) .els-btn {
+  width: auto; flex: none; height: 30px; padding: 0 14px; margin: 0;
+  display: inline-flex; align-items: center; gap: 6px;
+  background: var(--els-gold); border: 1px solid var(--els-gold); border-radius: 4px;
+  color: #1b1608; font-weight: 700; cursor: pointer; white-space: nowrap;
+}
+:is(#els-sections-app, #els-section-edit) .els-btn:hover { background: var(--els-gold2); }
+:is(#els-sections-app, #els-section-edit) .els-btn.ghost { background: none; color: var(--els-dim); border-color: var(--els-line); font-weight: 400; }
+:is(#els-sections-app, #els-section-edit) .els-btn.ghost:hover { color: var(--els-text); border-color: var(--els-dim); }
+:is(#els-sections-app, #els-section-edit) .els-btn.danger:hover { color: #ff8a7a; border-color: #a8443a; }
+:is(#els-sections-app, #els-section-edit) .els-link {
+  width: auto; flex: none; height: auto; padding: 0; margin: 0; border: none; background: none;
+  color: var(--els-gold); cursor: pointer; display: inline-flex; align-items: center; gap: 4px; font-size: 12px;
+}
+:is(#els-sections-app, #els-section-edit) .els-link:hover { color: var(--els-gold2); text-shadow: none; }
+:is(#els-sections-app, #els-section-edit) input[type="text"],
+:is(#els-sections-app, #els-section-edit) input[type="number"],
+:is(#els-sections-app, #els-section-edit) input[type="search"],
+:is(#els-sections-app, #els-section-edit) textarea,
+:is(#els-sections-app, #els-section-edit) select {
+  background: #0f0e15; color: var(--els-text); border: 1px solid var(--els-line); border-radius: 4px;
+}
+:is(#els-sections-app, #els-section-edit) input:focus,
+:is(#els-sections-app, #els-section-edit) textarea:focus,
+:is(#els-sections-app, #els-section-edit) select:focus { border-color: var(--els-gold); box-shadow: none; outline: none; }
+#els-sections-app .els-cb { margin: 0; flex: none; width: 15px; height: 15px; accent-color: var(--els-gold); }
+
+/* Верхняя полоса */
+#els-sections-app .els-bar {
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px; flex: none;
+  background: var(--els-panel); border-bottom: 1px solid var(--els-line);
+}
+#els-sections-app .els-search {
+  flex: 1; display: flex; align-items: center; gap: 8px; padding: 0 10px;
+  background: #0f0e15; border: 1px solid var(--els-line); border-radius: 4px; color: var(--els-dim);
+}
+#els-sections-app .els-search:focus-within { border-color: var(--els-gold); }
+#els-sections-app .els-search input { flex: 1; height: 30px; border: none; background: none; padding: 0; }
+#els-sections-app .els-pill {
+  width: auto; flex: none; height: 28px; padding: 0 12px; margin: 0; border-radius: 14px;
+  background: none; border: 1px solid var(--els-line); color: var(--els-dim); white-space: nowrap; cursor: pointer;
+}
+#els-sections-app .els-pill.on { border-color: var(--els-gold); color: var(--els-gold2); background: rgba(201,168,76,.12); }
+#els-sections-app .els-ico {
+  width: 30px; height: 30px; flex: none; padding: 0; margin: 0; display: grid; place-items: center;
+  background: none; border: 1px solid var(--els-line); border-radius: 4px; color: var(--els-dim); cursor: pointer;
+}
+#els-sections-app .els-ico:hover, #els-sections-app .els-pill:hover { color: var(--els-text); border-color: var(--els-dim); }
+#els-sections-app .els-ico.on { color: var(--els-gold2); border-color: var(--els-gold); }
+
+#els-sections-app .els-body { display: flex; flex: 1; min-height: 0; }
+
+/* Левая колонка — секции */
+#els-sections-app .els-left {
+  width: 260px; flex: none; overflow-y: auto; padding: 10px;
+  display: flex; flex-direction: column; gap: 8px;
+  background: var(--els-panel); border-right: 1px solid var(--els-line);
+}
+#els-sections-app .els-left-head {
+  display: flex; align-items: center; justify-content: space-between;
+  color: var(--els-dim); font-size: 11px; text-transform: uppercase; letter-spacing: .08em;
+}
+#els-sections-app .els-flt {
+  display: flex; justify-content: space-between; padding: 7px 10px; border-radius: 5px;
+  background: var(--els-row); color: var(--els-dim); cursor: pointer; border: 1px solid transparent;
+}
+#els-sections-app .els-flt:hover { color: var(--els-text); }
+#els-sections-app .els-flt.on { border-color: var(--els-gold); color: var(--els-gold2); }
+#els-sections-app .els-flt-warn b { color: var(--els-warn); }
+
+#els-sections-app .els-tile {
+  position: relative; flex: none; height: 96px; border-radius: 6px; overflow: hidden; cursor: pointer;
+  background: #0b0a10; border: 1px solid #000; outline: 2px solid transparent; outline-offset: -2px;
+}
+#els-sections-app .els-tile-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border: none; transition: transform .25s; }
+#els-sections-app .els-tile:hover .els-tile-img { transform: scale(1.04); }
+#els-sections-app .els-tile-ph { position: absolute; inset: 0; display: grid; place-items: center; font-size: 28px; color: #3d3852; }
+#els-sections-app .els-tile::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(180deg, rgba(0,0,0,0) 30%, rgba(0,0,0,.88));
+}
+#els-sections-app .els-tile.on { outline-color: var(--els-gold); }
+#els-sections-app .els-tile.drop { outline: 2px dashed var(--els-gold2); box-shadow: inset 0 0 0 999px rgba(232,213,163,.12); }
+#els-sections-app .els-tile-name {
+  position: absolute; left: 9px; right: 9px; bottom: 23px; z-index: 1;
+  font-weight: 700; font-size: 14px; text-shadow: 0 1px 3px #000;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#els-sections-app .els-tile-meta {
+  position: absolute; left: 9px; bottom: 6px; z-index: 1; display: flex; gap: 10px;
+  font-size: 11px; color: #d8d2e6;
+}
+#els-sections-app .els-tile-meta i { opacity: .75; }
+#els-sections-app .els-tile-def {
+  position: absolute; left: 6px; top: 6px; z-index: 1; font-size: 10px; padding: 2px 7px;
+  border-radius: 9px; background: rgba(0,0,0,.7); color: var(--els-gold2);
+}
+#els-sections-app .els-tile-btns { position: absolute; right: 6px; top: 6px; z-index: 2; display: flex; gap: 4px; opacity: 0; transition: opacity .15s; }
+#els-sections-app .els-tile:hover .els-tile-btns { opacity: 1; }
+#els-sections-app .els-tile-btns button {
+  width: 26px; height: 26px; padding: 0; margin: 0; display: grid; place-items: center;
+  border: none; border-radius: 4px; background: rgba(0,0,0,.7); color: var(--els-text); cursor: pointer; font-size: 11px;
+}
+#els-sections-app .els-tile-btns button:hover { color: var(--els-gold2); }
+#els-sections-app .els-first { text-align: center; color: var(--els-dim); padding: 18px 8px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+#els-sections-app .els-first i { font-size: 28px; opacity: .5; }
+#els-sections-app .els-first p { margin: 0; font-size: 12px; line-height: 1.5; }
+
+/* Правая часть — сцены */
+#els-sections-app .els-right { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#els-sections-app .els-list { flex: 1; overflow-y: auto; padding: 6px 10px 10px; }
+#els-sections-app .els-fold-head {
+  display: flex; align-items: center; gap: 8px; margin-top: 6px;
+  padding: 6px 8px 6px calc(8px + var(--d, 0) * 18px);
+  background: var(--els-row2); border-radius: 5px; font-weight: 600;
+}
+#els-sections-app .els-fold-head.own { box-shadow: inset 3px 0 0 var(--els-gold); }
+#els-sections-app .els-fold-tw { width: 14px; color: var(--els-dim); text-align: center; cursor: pointer; }
+#els-sections-app .els-fold-ico { color: var(--els-gold); opacity: .85; }
+#els-sections-app .els-fold-name { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#els-sections-app .els-cnt { color: var(--els-dim); font-weight: 400; }
+#els-sections-app .els-cb-pad { width: 15px; flex: none; }
+
+#els-sections-app .els-row {
+  display: flex; align-items: center; gap: 9px; min-height: 40px;
+  padding: 3px 8px 3px calc(8px + var(--d, 0) * 18px);
+  border-bottom: 1px solid rgba(255,255,255,.04);
+}
+#els-sections-app .els-row:hover { background: rgba(255,255,255,.03); }
+#els-sections-app .els-row.chk { background: var(--els-sel); }
+#els-sections-app .els-th {
+  width: 54px; height: 32px; flex: none; object-fit: cover; border: none; border-radius: 3px;
+  background: #2d2a3a; display: grid; place-items: center; color: #5b5570; font-size: 12px;
+}
+#els-sections-app .els-row-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#els-sections-app .els-active { color: var(--els-gold); font-size: 11px; margin-left: 4px; }
+
+#els-sections-app .els-pick { margin-left: auto; flex: none; display: flex; align-items: center; gap: 6px; }
+#els-sections-app .els-sw { width: 24px; height: 16px; flex: none; border-radius: 2px; object-fit: cover; border: none; background: #2d2a3a; }
+#els-sections-app .els-sel { width: 230px; height: 28px; padding: 0 6px; font-size: 12px; color: var(--els-dim); }
+#els-sections-app .els-sel.own { color: var(--els-text); border-color: rgba(201,168,76,.6); }
+#els-sections-app .els-row.from-folder .els-sw { opacity: .7; }
+#els-sections-app .els-row.from-default .els-sel { color: var(--els-warn); }
+#els-sections-app .els-sel option { color: var(--els-text); background: #1c1a26; }
+
+#els-sections-app.els-dragging .els-tile { outline: 1px dashed rgba(232,213,163,.35); }
+
+#els-sections-app .els-foot {
+  flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+  background: #2b2414; border-top: 1px solid var(--els-line);
+}
+#els-sections-app .els-foot .els-sel { width: 200px; }
+#els-sections-app .els-foot-x { margin-left: auto; color: var(--els-dim); }
+#els-sections-app .els-hint-line {
+  flex: none; padding: 7px 12px; font-size: 11px; color: var(--els-dim);
+  background: var(--els-panel); border-top: 1px solid var(--els-line);
 }
 
-.els-sec-info { flex: 1; min-width: 0; }
-.els-sec-name { font-weight: 600; font-size: 14px; color: #222; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.els-sec-meta { display: flex; gap: 14px; margin-top: 3px; font-size: 11px; color: #888; }
-.els-sec-meta span { display: flex; align-items: center; gap: 4px; }
+#els-sections-app .els-empty { text-align: center; color: var(--els-dim); font-style: italic; padding: 24px; }
+#els-sections-app .els-empty p { margin: 0; }
 
-.els-sec-actions { display: flex; gap: 6px; flex-shrink: 0; }
+/* Параметры показа */
+#els-sections-app .els-params { padding: 16px 22px; overflow-y: auto; }
+#els-sections-app .els-params h3 { margin: 0 0 14px; border: none; color: var(--els-gold2); font-size: 14px; display: flex; gap: 8px; align-items: center; }
+#els-sections-app .els-params-btns { display: flex; justify-content: space-between; margin-top: 20px; }
+:is(#els-sections-app, #els-section-edit) .els-field-row { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+:is(#els-sections-app, #els-section-edit) .els-field-row label { width: 220px; flex: none; font-size: 12px; color: var(--els-dim); }
+:is(#els-sections-app, #els-section-edit) .els-field-row input { flex: 1; height: 30px; padding: 0 8px; }
+#els-sections-app .els-checkbox-row { display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; margin-top: 6px; }
 
-/* Привязки */
-.els-bind-row {
-  display: flex; align-items: center; gap: 10px;
-  padding: 7px 10px;
-  border: 1px solid rgba(0,0,0,0.09);
-  border-radius: 5px; margin-bottom: 6px; background: #fff;
+/* Редактор секции */
+#els-section-edit .els-edit-body { flex: 1; overflow-y: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 6px; }
+#els-section-edit .els-cap {
+  margin-top: 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--els-dim);
 }
-.els-bind-row:hover { background: #fafafa; }
-.els-scene-thumb {
-  width: 60px; height: 38px; object-fit: cover;
-  border-radius: 3px; flex-shrink: 0; background: #e8e8e8;
+#els-section-edit .els-cap:first-child { margin-top: 0; }
+#els-section-edit #els-sec-name { height: 32px; padding: 0 9px; font-size: 14px; }
+#els-section-edit .els-hint { margin: 0 0 4px; font-size: 12px; color: var(--els-dim); line-height: 1.45; }
+#els-section-edit .els-img-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px;
+  max-height: 300px; overflow-y: auto; padding: 2px;
 }
-.els-bind-name { flex: 1; font-size: 13px; font-weight: 500; color: #333; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.els-bind-select { width: 200px; flex-shrink: 0; padding: 4px 8px; border: 1px solid rgba(0,0,0,0.2); border-radius: 4px; font-size: 12px; background: #fff; }
-
-/* Секция редактора */
-.els-section { padding: 16px 20px; border-bottom: 1px solid rgba(0,0,0,0.10); }
-.els-section:last-of-type { border-bottom: none; }
-.els-section h3 { margin: 0 0 5px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.07em; color: #555; display: flex; align-items: center; gap: 7px; }
-
-.els-hint { margin: 0 0 10px; font-size: 12px; color: #777; line-height: 1.5; }
-
-/* Список изображений */
-#els-img-list { display: flex; flex-direction: column; gap: 5px; margin-bottom: 8px; max-height: 220px; overflow-y: auto; }
-.els-img-row { display: flex; align-items: center; gap: 8px; background: rgba(0,0,0,0.03); border: 1px solid rgba(0,0,0,0.09); border-radius: 4px; padding: 5px 8px; }
-.els-img-thumb { width: 54px; height: 36px; object-fit: cover; border-radius: 3px; flex-shrink: 0; background: #ccc; }
-.els-img-path { flex: 1; font-size: 11px; font-family: monospace; color: #555; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-/* Кнопки */
-.els-img-row button, .els-sec-row button {
-  flex-shrink: 0; height: 28px; padding: 0 10px;
-  background: none; border: 1px solid rgba(0,0,0,0.2); border-radius: 3px;
-  font-size: 12px; color: #444; cursor: pointer;
-  display: flex; align-items: center; gap: 5px; transition: background 0.15s;
+#els-section-edit .els-img { position: relative; height: 80px; border-radius: 5px; overflow: hidden; background: #0b0a10; border: 1px solid #000; }
+#els-section-edit .els-img img { width: 100%; height: 100%; object-fit: cover; border: none; }
+#els-section-edit .els-img img.bad { opacity: .15; }
+#els-section-edit .els-img button {
+  position: absolute; right: 4px; top: 4px; width: 22px; height: 22px; padding: 0; margin: 0;
+  display: grid; place-items: center; border: none; border-radius: 4px; font-size: 11px;
+  background: rgba(0,0,0,.7); color: var(--els-text); cursor: pointer; opacity: 0; transition: opacity .15s;
 }
-.els-img-row button:hover, .els-sec-row button:hover { background: rgba(0,0,0,0.07); }
-.els-btn-danger { color: #c0392b !important; border-color: rgba(180,40,40,0.3) !important; }
-.els-btn-danger:hover { background: rgba(180,40,40,0.10) !important; }
-
-.els-empty { text-align: center; color: #aaa; font-style: italic; padding: 20px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.els-empty i { font-size: 28px; opacity: 0.4; }
-.els-empty p { margin: 0; font-size: 13px; }
-.els-empty-small { padding: 10px; font-size: 12px; text-align: center; color: #aaa; font-style: italic; }
-
-/* Поля ввода */
-.els-field-row { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
-.els-field-row label { width: 210px; flex-shrink: 0; font-size: 12px; color: #555; }
-.els-field-row input, .els-section > input[type="text"] {
-  flex: 1; width: 100%; padding: 5px 8px;
-  border: 1px solid rgba(0,0,0,0.2); border-radius: 4px; font-size: 13px; box-sizing: border-box;
+#els-section-edit .els-img:hover button { opacity: 1; }
+#els-section-edit .els-img button:hover { color: #ff8a7a; }
+#els-section-edit .els-img-adds { display: flex; gap: 8px; margin-top: 8px; }
+#els-section-edit .els-img-add {
+  flex: 1; height: 36px; width: auto; margin: 0; display: flex; align-items: center; justify-content: center; gap: 6px;
+  border: 1px dashed var(--els-line); border-radius: 5px; background: none; color: var(--els-dim); cursor: pointer; font-size: 12px;
 }
-
-#els-sec-tips {
-  width: 100%; box-sizing: border-box; padding: 7px 9px;
-  border: 1px solid rgba(0,0,0,0.2); border-radius: 4px;
-  font-family: monospace; font-size: 12px; resize: vertical;
+#els-section-edit .els-img-add:hover { color: var(--els-gold2); border-color: var(--els-gold); }
+#els-section-edit #els-sec-tips { width: 100%; padding: 7px 9px; font-size: 12px; resize: vertical; min-height: 110px; }
+#els-section-edit .els-used { margin-top: 8px; font-size: 12px; color: var(--els-dim); line-height: 1.5; }
+#els-section-edit .els-used b { color: var(--els-text); font-weight: 400; }
+#els-section-edit .els-def-on { color: var(--els-gold2); }
+#els-section-edit .els-edit-foot {
+  flex: none; display: flex; justify-content: space-between; gap: 8px; padding: 10px 16px;
+  background: var(--els-panel); border-top: 1px solid var(--els-line);
 }
-
-.els-checkbox-row { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; user-select: none; margin-top: 6px; }
-
-.els-btn-add {
-  padding: 6px 14px; background: rgba(50,120,200,0.07); border: 1px solid rgba(50,120,200,0.28);
-  border-radius: 4px; color: #2874a6; font-size: 12px; cursor: pointer;
-  display: inline-flex; align-items: center; gap: 6px; transition: background 0.15s;
-}
-.els-btn-add:hover { background: rgba(50,120,200,0.15); }
-
-.els-footer { padding: 12px 20px; display: flex; justify-content: flex-end; background: rgba(0,0,0,0.03); border-top: 1px solid rgba(0,0,0,0.10); }
-
-.els-btn-save {
-  padding: 7px 22px; background: #27ae60; border: none; border-radius: 4px;
-  color: #fff; font-size: 13px; font-weight: 600; cursor: pointer;
-  display: flex; align-items: center; gap: 7px; transition: background 0.15s;
-}
-.els-btn-save:hover { background: #1e8449; }

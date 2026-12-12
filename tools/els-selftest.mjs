@@ -448,6 +448,12 @@ function check(name, cond, detail = "") {
   await runNpcTests(check);
 }
 
+// 15. Нарратор (narrator/)
+{
+  const { runNarratorTests } = await import("./narrator-selftest.mjs");
+  await runNarratorTests(check);
+}
+
 console.log(`ELS selftest: ${passed} прошло, ${failures.length} не прошло`);
 for (const f of failures) console.log(`  ✗ ${f}`);
 process.exit(failures.length ? 1 : 0);

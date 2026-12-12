@@ -20,7 +20,15 @@ the license text is included next to each entry.
   (https://github.com/googlefonts/Pacifico)
   See [`licenses/Pacifico-OFL.txt`](licenses/Pacifico-OFL.txt).
 
+`narrator/fonts/Runes.woff` (24 Elder Futhark runes for the text effect) is the
+author's own, drawn in code; it is covered by the module's license.
+
 ## Artwork
+
+### Narrator (`narrator/assets/`)
+
+- **Letter parchment** (`paper.webp`): made by the author, drawn in code
+  (Python, procedural noise). No third-party images were used.
 
 ### NPC card frames (`npc/assets/cards/`)
 

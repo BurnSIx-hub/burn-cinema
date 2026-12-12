@@ -8,7 +8,7 @@
 ## Инструменты
 
 - **Casting Call** (`casting/`) — раздача персонажей по сценам (бывший `casting-call`).
-- **Narrator** (`narrator/`) — полноэкранный текст нарратора (бывший `narrator-text`).
+- **Narrator** (`narrator/`) — надписи на экранах игроков: семь видов, эффекты на тексте, личные надписи, сценарий с заготовками (бывший `narrator-text`).
 - **Loading Screens** (`els/`) — эпичные загрузочные экраны (бывший `epic-loading-screens`).
 - **Session Ratings** (`ratings/`) — «IMDB кампании»: оценки глав игроками (бывший `session-ratings`).
 - **NPC Cards** (`npc/`) — карточки NPC с показом и раздачей игрокам (бывший `npc-cards`).

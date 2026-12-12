@@ -91,7 +91,7 @@ const SECTIONS = [
   { id: "s2", name: "Пещера", images: ["e.webp", "f.webp"], tips: ["t3"], prefix: "" }
 ];
 
-function makeWorld({ minSecs = 5, imgMs = 3000, loadMs = {} } = {}) {
+function makeWorld({ minSecs = 5, imgMs = 3000, loadMs = {}, late = 0, broken = [] } = {}) {
   const clock = makeClock();
   const hooks = {};
   const Hooks = {
@@ -135,12 +135,18 @@ function makeWorld({ minSecs = 5, imgMs = 3000, loadMs = {} } = {}) {
   for (const id of ["A", "B", "C"]) scenes.set(id, { id, name: id, active: false, fail: false, view() { return view(this); } });
 
   // ГМ активирует сцену: хук updateScene, затем Scene#_onActivate → view
-  function activate(id) {
+  function activate(id, seed = 1000) {
     for (const s of scenes.values()) s.active = false;
     const s = scenes.get(id);
     s.active = true;
-    Hooks.callAll("updateScene", s, { active: true }, {}, "gm");
-    Promise.resolve().then(() => view(s));
+    s._stats = { modifiedTime: seed };
+    const options = {};
+    Hooks.call("preUpdateScene", s, { active: true }, options, "gm"); // у ГМа, до отправки
+    const arrive = () => {
+      Hooks.callAll("updateScene", s, { active: true }, options, "gm");
+      Promise.resolve().then(() => view(s));
+    };
+    late ? clock.setTimeout(arrive, late) : arrive();
   }
 
   const done = new Set();
@@ -154,7 +160,7 @@ function makeWorld({ minSecs = 5, imgMs = 3000, loadMs = {} } = {}) {
       clock.setTimeout(() => { images.active--; done.add(url); this.onload?.(); }, imgMs);
     }
     get src() { return this._src; }
-    async decode() { while (!done.has(this._src)) await new Promise(r => clock.setTimeout(r, 10)); }
+    async decode() { if (broken.includes(this._src)) throw new Error("404"); while (!done.has(this._src)) await new Promise(r => clock.setTimeout(r, 10)); }
   }
 
   const registry = [];
@@ -182,9 +188,14 @@ function makeWorld({ minSecs = 5, imgMs = 3000, loadMs = {} } = {}) {
       get: (id) => scenes.get(id),
       get contents() { return [...scenes.values()]; }
     },
+    time: { get serverTime() { return 5e6 + clock.now; } },
     modules: { get: () => undefined },
     user: { isGM: false }
   };
+
+  // Вкладка свёрнута: браузер копит requestAnimationFrame и отдаёт всё разом при возврате
+  const tab = { hidden: false, held: [] };
+  const raf = (cb) => (tab.hidden ? tab.held.push(cb) : clock.setTimeout(cb, 16));
 
   const sandbox = {
     Hooks, game, canvas, document,
@@ -192,9 +203,10 @@ function makeWorld({ minSecs = 5, imgMs = 3000, loadMs = {} } = {}) {
     ui: { notifications: { info() {}, warn() {} } },
     FilePicker: class {},
     Image: FakeImage,
+    performance: { now: () => clock.now },
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout,
-    requestAnimationFrame: (cb) => clock.setTimeout(cb, 16),
+    requestAnimationFrame: raf,
     requestIdleCallback: (cb) => clock.setTimeout(cb, 50),
     console: { log() {}, warn: (...a) => warns.push(a.join(" ")), error: (...a) => warns.push(a.join(" ")) }
   };
@@ -215,6 +227,8 @@ function makeWorld({ minSecs = 5, imgMs = 3000, loadMs = {} } = {}) {
     clock, canvas, scenes, refused, draws, warns, images, activate, draw, ELS, game,
     visible: () => !!ELS.overlay?.cls.has("els-visible"),
     stalled: () => !!ELS.overlay?.cls.has("els-stalled"),
+    hideTab: () => { tab.hidden = true; },
+    showTab: () => { tab.hidden = false; tab.held.splice(0).forEach(raf); },
     click: () => ELS.overlay.dispatch("click")
   };
 }
@@ -422,6 +436,77 @@ function check(name, cond, detail = "") {
   w.scenes.get("B").folder = { id: "F", folder: null };
   await w.game.settings.set("epic-loading-screens", "bindings", JSON.stringify({ "folder:F": "gone" }));
   check("папка: удалённая секция → первая", ["t1", "t2"].includes(await tipOn(w, "B", 500)));
+}
+
+// 10в. Картинки и записи: у всех одинаковые и меняются одновременно
+{
+  const five = JSON.stringify([{ id: "x", name: "X", prefix: "",
+    images: ["1", "2", "3", "4", "5"].map(n => `${n}.webp`), tips: ["т1", "т2", "т3", "т4", "т5"] }]);
+  // Лента показа: что на экране каждые 100 мс, начиная с активации
+  const film = async (opts, { preload = true, seed = 1000, secs = 40 } = {}) => {
+    const w = makeWorld({ minSecs: 60, loadMs: { B: 50000 }, ...opts });
+    await w.game.settings.set("epic-loading-screens", "sections", five);
+    const t0 = preload ? 60000 : 0;
+    await w.clock.until(t0);
+    w.activate("B", seed);
+    const out = [];
+    for (let t = 100; t <= secs * 1000; t += 100) {
+      await w.clock.until(t0 + t);
+      const bg = w.ELS.bgNext.style.backgroundImage || w.ELS.bg.style.backgroundImage || "";
+      out.push(`${bg}|${w.ELS.tipText.innerHTML}`);
+    }
+    return out;
+  };
+  const turns = (f) => f.flatMap((v, i) => (i && v.split("|")[0] !== f[i - 1].split("|")[0] ? [(i + 1) * 100] : []));
+  const a = await film(), b = await film({ imgMs: 900 }), c = await film({ late: 1500 });
+  check("вместе: лента совпадает", a.join() === b.join());
+  check("вместе: за 35 с показаны все картинки", new Set(a.map(v => v.split("|")[0]).filter(Boolean)).size === 5);
+  check("вместе: и все записи", new Set(a.map(v => v.split("|")[1]).filter(Boolean)).size === 5);
+  // Весть дошла на полторы секунды позже: со второго слайда всё вровень
+  check("вместе: опоздавший меняет слайды тогда же", a.slice(80).join() === c.slice(80).join(), `${turns(a)} / ${turns(c)}`);
+  const other = await film({}, { seed: 1001 });
+  check("вместе: в другой раз порядок другой", a.join() !== other.join());
+  // Картинки не скачаны: запись всё равно вовремя, чужая картинка не подставляется
+  const slow = await film({ imgMs: 2000 }, { preload: false });
+  check("вместе: без скачанных картинок записи те же", slow.every((v, i) => v.split("|")[1] === a[i].split("|")[1]));
+  check("вместе: без скачанных картинок — та же картинка или прежняя", slow.slice(30).every((v, i) => v.split("|")[0] === a[i + 30].split("|")[0]), `${turns(slow)}`);
+  // Канал настолько медленный, что картинка не успевает за слайд, — экран не остаётся пустым
+  const snail = await film({ imgMs: 9000 }, { preload: false });
+  check("вместе: на медленном канале экран не пустой", !!snail.at(-1).split("|")[0]);
+  // Игрок свернул вкладку на три смены и вернулся: на экране нынешняя картинка, а не чернота
+  {
+    const w = makeWorld({ minSecs: 60, loadMs: { B: 50000 } });
+    await w.game.settings.set("epic-loading-screens", "sections", five);
+    await w.clock.until(60000);
+    w.activate("B");
+    await w.clock.until(65000);
+    w.hideTab();
+    await w.clock.until(86000);
+    w.showTab();
+    const seen = [];
+    for (let t = 86100; t <= 87800; t += 100) { await w.clock.until(t); seen.push(w.ELS.bgNext.style.backgroundImage || w.ELS.bg.style.backgroundImage); }
+    check("вкладка: после возврата нет чёрного экрана", seen.every(Boolean), JSON.stringify(seen));
+    check("вкладка: картинка та же, что у всех", seen.at(-1) === a[277].split("|")[0], `${seen.at(-1)} / ${a[277]}`);
+  }
+  // Нескачанная картинка опоздала, а на экране уже следующая, скачанная: вторую не показываем дважды
+  {
+    const twice = [];
+    for (let seed = 1; seed <= 12; seed++) {
+      const w = makeWorld({ minSecs: 60, imgMs: 9000, loadMs: { B: 50000 } });
+      await w.game.settings.set("epic-loading-screens", "sections", five);
+      await w.clock.until(20000); // скачаны две из пяти
+      const fades = [], orig = w.ELS._crossfade, set = w.ELS._setBg;
+      w.ELS._crossfade = function (src, ...rest) { fades.push(src); return orig.call(this, src, ...rest); };
+      w.ELS._setBg = function (src, ...rest) { fades.push(src); return set.call(this, src, ...rest); };
+      w.activate("B", seed);
+      await w.clock.until(60000);
+      if (fades.some((v, i) => v === fades[i - 1])) twice.push(`${seed}: ${fades}`);
+    }
+    check("вместе: одна картинка не всплывает дважды подряд", !twice.length, twice.join(" / "));
+  }
+  // Битая картинка не останавливает показ
+  const bad = await film({ broken: ["2.webp"] });
+  check("вместе: битая картинка не ломает остальные", new Set(bad.map(v => v.split("|")[0]).filter(Boolean)).size === 4);
 }
 
 // 11. Переводы: одинаковые ключи

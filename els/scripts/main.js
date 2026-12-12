@@ -9,6 +9,7 @@ const DEFAULT_SHOW_TIPS  = true;
 // Локализованный заголовок по умолчанию; вычисляется на момент показа (см. lang/*.json)
 const defaultTipPrefix = () => game.i18n.localize("ELS.DefaultTipPrefix");
 const SLIDE_MS           = 7000;
+const AHEAD_MS           = 3000; // за сколько до смены готовим следующую картинку
 const STALL_MS           = 15000; // столько ждём canvasReady, потом смотрим, грузится ли ещё холст
 const WATCH_MS           = 2000;  // шаг повторной проверки, пока холст грузится
 
@@ -54,6 +55,25 @@ async function saveBindings(b) {
   await game.settings.set(MODULE_ID, "bindings", JSON.stringify(b));
 }
 
+/**
+ * Перемешать одинаково у всех: порядок зависит только от seed. mulberry32.
+ */
+function shuffleBy(arr, seed) {
+  let t = seed >>> 0;
+  const rnd = () => {
+    t = (t + 0x6D2B79F5) >>> 0;
+    let x = Math.imul(t ^ (t >>> 15), t | 1);
+    x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
 function uid() { return Math.random().toString(36).slice(2, 9); }
 
 // Привязки: ключ — id сцены или "folder:<id папки>". Сцена без своей секции
@@ -86,7 +106,8 @@ function getSectionForScene(scene) { return resolveSection(scene).section; }
 // ═══════════════════════════════════════════════════════════════
 // Картинки качаются по одной и только пока холст не грузит сцену: у игроков
 // они идут по тому же каналу до сервера ГМа, что и карта, и десятки мегабайт
-// заставок, пущенные разом, отнимали у карты полосу.
+// заставок, пущенные разом, отнимали у карты полосу. Вне очереди идут только
+// картинки идущего показа: они у всех одинаковые (см. _startCycle).
 const ELSCache = {
   _ready: new Set(),
   _queue: [],
@@ -139,12 +160,13 @@ const ELS = {
   tipsBar: null, tipPrefix: null, tipText: null,
   progressBar: null, stallLabel: null,
 
-  _run:          0,     // номер показа: картинка и таймеры прошлого показа новый не трогают
   _ready:        false,
   _minDone:      false,
   _stalled:      false,
   _stopCycleFn:  null,
   _cycleTimer:   null,
+  _aheadTimer:   null,
+  _fade:         null,  // идущая смена картинки: { timer }
   _minTimer:     null,
   _cleanupTimer: null,
   _fallbackTimer: null,
@@ -184,9 +206,9 @@ const ELS = {
     el.addEventListener("click", () => { if (this._stalled) this._hide(); });
   },
 
-  show(scene) {
+  /** stamp — отметка активации, общая для всех клиентов: см. stampOf */
+  show(scene, stamp = stampOf(scene)) {
     this._build();
-    this._run++;
     this._ready   = false;
     this._minDone = false;
     this._stopCycle();
@@ -230,7 +252,7 @@ const ELS = {
     }
 
     this._startProgress(minSecs);
-    this._startCycle(images, tips, fadeMs);
+    this._startCycle(images, tips, fadeMs, stamp);
 
     // Минимальный таймер
     this._minTimer = setTimeout(() => { this._minDone = true; this._tryHide(); }, minSecs * 1000);
@@ -262,121 +284,137 @@ const ELS = {
     if (on && this.stallLabel) this.stallLabel.textContent = L("StillLoading");
   },
 
-  // ── Цикл слайдов (случайный порядок) ─────────────────────
-  _startCycle(images, tips, fadeMs) {
-    const shuffle = (arr) => {
-      const a = [...arr];
-      for (let i = a.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [a[i], a[j]] = [a[j], a[i]];
-      }
-      return a;
-    };
+  // ── Цикл слайдов: порядок случайный, но у всех один, и сменяются они одновременно ──
+  _startCycle(images, tips, fadeMs, { seed, since }) {
+    const imgs = shuffleBy(images, seed);
+    const tps  = shuffleBy(tips, seed + 1);
+    // Поправку к часам сервера берём раз за показ: посреди загрузки карты страница
+    // подвисает, и Foundry, сверяя часы, может ошибиться на эту задержку
+    const lead   = game.time.serverTime - performance.now();
+    const passed = () => Math.max(0, lead + performance.now() - since);
+    const slide  = () => Math.floor(passed() / SLIDE_MS);
 
-    // Скачанные — вперёд: первая картинка покажется сразу и не будет делить канал с картой
-    const imgs = shuffle(images).sort((a, b) => ELSCache.has(b) - ELSCache.has(a));
-    const tps  = shuffle(tips);
-    let idx    = 0;
     let active = true;
     this._stopCycleFn = () => { active = false; };
+    const alive = () => active;
+
+    // Картинка годится, только когда раскодирована: «уже скачана» ещё не значит
+    // «под рукой» — сервер просит браузер перепроверить файл, и посреди загрузки
+    // карты вместо слайда был бы чёрный экран.
+    const pics = new Map(); // url → { img, ok }; ссылку держим, чтобы браузер не выбросил картинку
+    const pic = (src) => {
+      if (!pics.has(src)) {
+        const img = new Image();
+        img.src = src;
+        pics.set(src, { img, ok: img.decode().then(
+          () => { ELSCache._ready.add(src); return true; },
+          () => { console.warn(`[ELS] Не удалось загрузить: ${src}`); return false; }) });
+      }
+      return pics.get(src).ok;
+    };
+
+    let want = null, current = null, busy = false;
+    const present = (src) => {
+      current ? this._crossfade(src, fadeMs) : this._setBg(src, alive);
+      current = src;
+    };
+    // Нескачанные идут по одной, чтобы не отнимать канал у карты. Опоздавшую
+    // показываем, только если на экране ещё пусто, и берёмся за ту, что у всех сейчас.
+    const download = async () => {
+      if (busy) return;
+      busy = true;
+      const src = want, ok = await pic(src);
+      busy = false;
+      if (!active) return;
+      if (ok && (src === want || !current)) present(src);
+      if (src !== want && want !== current) showImage(want);
+    };
+    const showImage = async (src) => {
+      want = src;
+      if (!ELSCache.has(src)) return download();
+      if (await pic(src) && active && src === want) present(src);
+    };
 
     const show = (i, first) => {
-      if (!active) return;
-      const img = imgs.length ? imgs[i % imgs.length] : null;
-      const tip = tps.length  ? tps[i  % tps.length]  : null;
+      if (imgs.length && (imgs.length > 1 || first)) showImage(imgs[i % imgs.length]);
 
-      if (img && (imgs.length > 1 || first)) {
-        first ? this._setBg(img) : this._crossfade(img, fadeMs);
-      }
-
-      if (tip !== null) {
+      if (tps.length) {
         this.tipText?.classList.remove("els-tip-show");
         setTimeout(() => {
           if (!active || !this.tipText) return;
-          this.tipText.innerHTML = tip;
+          this.tipText.innerHTML = tps[i % tps.length];
           this.tipText.classList.add("els-tip-show");
         }, first ? 350 : fadeMs * 0.6);
       }
     };
 
-    show(0, true);
+    let idx = slide();
+    show(idx, true);
+    if (imgs.length < 2 && tps.length < 2) return;
 
-    if (imgs.length > 1 || tps.length > 1) {
-      const tick = () => {
+    const tick = () => {
+      const left = Math.ceil((idx + 1) * SLIDE_MS - passed());
+      if (imgs.length > 1) {
+        this._aheadTimer = setTimeout(() => { if (active && !busy) pic(imgs[(idx + 1) % imgs.length]); }, Math.max(0, left - AHEAD_MS));
+      }
+      this._cycleTimer = setTimeout(() => {
         if (!active) return;
-        this._cycleTimer = setTimeout(() => {
-          if (!active) return;
-          idx++;
-          if (imgs.length > 1 && idx % imgs.length === 0) imgs.sort(() => Math.random() - 0.5);
-          if (tps.length  > 1 && idx % tps.length  === 0) tps.sort(() => Math.random() - 0.5);
-          show(idx, false);
-          tick();
-        }, SLIDE_MS);
-      };
-      tick();
-    }
+        clearTimeout(this._aheadTimer);
+        const now = slide();
+        if (now > idx) show(idx = now, false);
+        tick();
+      }, Math.max(1, left));
+    };
+    tick();
   },
 
   _stopCycle() {
     if (this._stopCycleFn) { this._stopCycleFn(); this._stopCycleFn = null; }
-    if (this._cycleTimer)  { clearTimeout(this._cycleTimer); this._cycleTimer = null; }
+    clearTimeout(this._cycleTimer);
+    clearTimeout(this._aheadTimer);
+    clearTimeout(this._fade?.timer);
+    this._cycleTimer = this._aheadTimer = this._fade = null;
   },
 
   // ── Работа с фоном ────────────────────────────────────────
-  /**
-   * Показываем, только когда картинка раскодирована: «уже скачана» ещё не значит
-   * «под рукой» — сервер просит браузер перепроверить файл, и посреди загрузки
-   * карты вместо слайда был бы чёрный экран.
-   */
-  _whenReady(src, apply) {
-    const run = this._run;
-    const img = this._img = new Image(); // ссылку держим, чтобы браузер не выбросил картинку
-    img.src = src;
-    img.decode().then(() => {
-      ELSCache._ready.add(src);
-      if (run === this._run) apply(() => run === this._run);
-    }).catch(() => console.warn(`[ELS] Не удалось загрузить: ${src}`));
-  },
-
-  _setBg(src) {
+  // Сюда приходят только раскодированные картинки; alive() — тот ли ещё показ.
+  _setBg(src, alive) {
     const el = this.bg;
     if (!el) return;
-    this._whenReady(src, (alive) => {
-      el.style.backgroundImage = `url("${src}")`;
-      requestAnimationFrame(() => requestAnimationFrame(() => { if (alive()) el.classList.add("els-bg-visible"); }));
-    });
+    el.style.backgroundImage = `url("${src}")`;
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (alive()) el.classList.add("els-bg-visible"); }));
   },
 
   _crossfade(src, fadeMs) {
-    const curr = this.bg;
     const next = this.bgNext;
-    if (!curr || !next) return;
-    // Посреди загрузки сцены не докачиваем: листаем только то, что уже есть
-    if (!ELSCache.has(src)) return;
+    if (!next) return;
+    this._settle(); // прошлая смена могла не закончиться: в свёрнутой вкладке кадров нет вовсе
+    const fade = this._fade = { timer: null };
 
-    this._whenReady(src, (alive) => {
-      // Ставим картинку пока next скрыт (opacity:0)
-      next.style.backgroundImage = `url("${src}")`;
-      // Два rAF гарантируют что браузер применил backgroundImage до анимации
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        if (!alive()) return;
-        next.style.transition = `opacity ${fadeMs}ms ease`;
-        next.style.opacity = "1";
-        setTimeout(() => {
-          if (!alive()) return;
-          // curr подхватывает картинку — next убирается мгновенно (без transition)
-          curr.style.backgroundImage = `url("${src}")`;
-          curr.classList.add("els-bg-visible");
-          next.style.transition = "none";
-          next.style.opacity = "0";
-          next.style.backgroundImage = "";
-        }, fadeMs + 50);
-      }));
-    });
+    // Ставим картинку пока next скрыт (opacity:0)
+    next.style.backgroundImage = `url("${src}")`;
+    // Два rAF гарантируют что браузер применил backgroundImage до анимации
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (this._fade !== fade) return;
+      next.style.transition = `opacity ${fadeMs}ms ease`;
+      next.style.opacity = "1";
+      fade.timer = setTimeout(() => this._settle(), fadeMs + 50);
+    }));
+  },
+
+  /** Закончить смену: bg подхватывает картинку, bgNext убирается мгновенно (без transition). */
+  _settle() {
+    if (!this._fade) return;
+    clearTimeout(this._fade.timer);
+    this._fade = null;
+    this.bg.style.backgroundImage = this.bgNext.style.backgroundImage;
+    this.bg.classList.add("els-bg-visible");
+    this.bgNext.style.transition = "none";
+    this.bgNext.style.opacity = "0";
+    this.bgNext.style.backgroundImage = "";
   },
 
   _clearBg() {
-    this._img = null;
     if (this.bg)     { this.bg.classList.remove("els-bg-visible"); this.bg.style.backgroundImage = ""; }
     if (this.bgNext) { this.bgNext.style.transition = "none"; this.bgNext.style.opacity = "0"; this.bgNext.style.backgroundImage = ""; }
   },
@@ -419,7 +457,6 @@ const ELS = {
     this._stopCycle();
     if (this._fallbackTimer) { clearTimeout(this._fallbackTimer); this._fallbackTimer = null; }
     if (!this.overlay?.classList.contains("els-visible")) return; // уже скрыт — вторая очистка стёрла бы следующий показ
-    this._run++;
     this._setStalled(false);
     this.spinner?.classList.remove("els-spinner-visible");
     this.tipsBar?.classList.remove("els-tips-visible");
@@ -1219,6 +1256,20 @@ Hooks.on("getSceneControlButtons", (controls) => {
 // Инициализируется в Hooks.once("ready") выше.
 let _activeSceneId = null;
 
+// Отметка последней активации. seed задаёт порядок картинок и записей: время правки
+// сцены ставит сервер, оно у всех одно. since — начало показа по часам сервера, его
+// присылает вместе с активацией тот, кто её сделал. Одного времени правки мало: это
+// дата, а serverTime идёт от запуска мира.
+let _stamp = null;
+const stampOf = (scene, options) => ({
+  seed:  scene?._stats?.modifiedTime ?? 0,
+  since: options?.elsSince ?? game.time.serverTime,
+});
+
+Hooks.on("preUpdateScene", (_scene, changes, options) => {
+  if (changes.active) options.elsSince = game.time.serverTime;
+});
+
 // Scene#view не переключает сцену, пока холст грузит прошлую (canvas.loading), —
 // только предупреждает. ГМ сменил карту, пока игрок ещё грузил предыдущую, —
 // игрок оставался на старой до F5. Запоминаем отказ и догоняем активную сцену,
@@ -1238,7 +1289,7 @@ function _catchUp() {
     const scene = game.scenes?.active;
     if (!scene || canvas?.scene?.id === scene.id) return ELS.onSceneReady();
     if (canvas?.loading) { _catchUpTimer = setTimeout(attempt, 100); return; }
-    if (!ELS.overlay?.classList.contains("els-visible")) ELS.show(scene);
+    if (!ELS.overlay?.classList.contains("els-visible")) ELS.show(scene, _stamp);
     scene.view();
   };
   // canvasReady приходит раньше, чем Foundry снимает canvas.loading, —
@@ -1249,7 +1300,7 @@ function _catchUp() {
 
 // updateScene active:true — единственный надёжный сигнал смены сцены.
 // Здесь сразу обновляем _activeSceneId и показываем оверлей.
-Hooks.on("updateScene", (scene, changes) => {
+Hooks.on("updateScene", (scene, changes, options) => {
   if (!changes.active) return;
   if (game.settings.get("core", "noCanvas")) return; // холст выключен у игрока: грузить нечего, canvasReady не придёт
 
@@ -1261,9 +1312,10 @@ Hooks.on("updateScene", (scene, changes) => {
   }
 
   _activeSceneId = scene.id;
+  _stamp = stampOf(scene, options);
   // Хуки update* идут раньше, чем Foundry вызывает Scene#view, — отказ виден здесь
   if (canvas?.loading) _catchUpPending = true;
-  ELS.show(scene);
+  ELS.show(scene, _stamp);
 });
 
 // canvasTearDown — резервный хук на случай если updateScene пропустили.

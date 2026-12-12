@@ -7,14 +7,13 @@
  *                   the only rating data players can read
  *   - `enc`       : AES-GCM ciphertext of the identified per-user votes; only the
  *                   GM (who holds the key) can decrypt it
- *   - `voterCount`: convenience mirror of stats.count
  *
  * Only the GM writes the world setting. Players submit votes over the socket.
  * A player's own vote is mirrored into a private client-scope setting (`myVotes`)
  * so they can see "you voted" and edit their vote without exposing anyone.
  */
 
-import { encryptJSON, decryptJSON } from "./crypto.mjs";
+import { canEncrypt, encryptJSON, decryptJSON } from "./crypto.mjs";
 
 export const MODULE_ID = "session-ratings";
 export const SETTING_CHAPTERS = "chapters";
@@ -67,10 +66,6 @@ function serial(fn) {
   return p;
 }
 
-export function newId() {
-  return foundry.utils.randomID(16);
-}
-
 function emptyStats() {
   return { count: 0, overall: null, perCriterion: {} };
 }
@@ -81,7 +76,7 @@ async function _createChapter({ title, poster = "", description = "" }) {
   const chapters = getChapters();
   const number = chapters.reduce((m, c) => Math.max(m, c.number ?? 0), 0) + 1;
   const chapter = {
-    id: newId(),
+    id: foundry.utils.randomID(),
     number,
     title: title?.trim() || i18n("Chapter.Untitled", { n: number }),
     poster: poster || "",
@@ -90,12 +85,10 @@ async function _createChapter({ title, poster = "", description = "" }) {
     status: "draft", // draft → open → closed
     criteria: getCriteria(), // snapshot: a chapter keeps its own criteria set
     stats: emptyStats(),
-    voterCount: 0,
-    enc: await encryptJSON({}) // encrypted { [userId]: { scores, overall, at } }
+    enc: canEncrypt ? await encryptJSON({}) : "" // encrypted { [userId]: { scores, overall, at } }
   };
   chapters.push(chapter);
   await saveChapters(chapters);
-  return chapter;
 }
 
 export const updateChapter = (id, patch) => serial(async () => {
@@ -133,7 +126,15 @@ export async function decryptVotes(chapter) {
  * handshake. Decrypts the blob, updates it, recomputes public stats, re-encrypts.
  */
 export const recordVote = (chapterId, userId, scores, opts) => serial(() => _recordVote(chapterId, userId, scores, opts));
-async function _recordVote(chapterId, userId, scores, { openOnly = false } = {}) {
+let _toast = null;
+/** Одно сообщение о незаписанном голосе, а не стопка: пять вечных заняли бы все места уведомлений. */
+function refuse(key) {
+  _toast?.remove?.();
+  _toast = ui.notifications?.error(i18n(key), { permanent: true });
+  return null;
+}
+
+async function _recordVote(chapterId, userId, scores, { openOnly = false, waited = false } = {}) {
   const chapters = getChapters();
   const ch = chapters.find((c) => c.id === chapterId);
   if (!ch) return null;
@@ -146,17 +147,23 @@ async function _recordVote(chapterId, userId, scores, { openOnly = false } = {})
   }
   if (!Object.keys(clean).length) return null;
 
-  // Голоса не расшифровались (у ГМа в этом браузере другой ключ или его нет):
-  // записать новый голос поверх — значит стереть все прежние. Отказываем.
-  const raw = ch.enc ? await decryptJSON(ch.enc) : {};
+  if (!canEncrypt) return refuse("Notify.NoCrypto");
+  let raw = ch.enc ? await decryptJSON(ch.enc) : {};
   if (!raw || typeof raw !== "object") {
-    ui.notifications?.error(i18n("Notify.KeyMismatch"), { permanent: true });
-    return null;
+    // Тот же ГМ мог войти и с другого устройства, где ключ есть: даём ему записать.
+    if (!waited) {
+      await new Promise((r) => setTimeout(r, 1500));
+      if (getChapter(chapterId)?.enc !== ch.enc) return null;
+      return _recordVote(chapterId, userId, scores, { openOnly, waited: true });
+    }
+    // Голоса не расшифровались (у ГМа в этом браузере другой ключ или его нет):
+    // записать новый голос поверх — значит стереть все прежние. Отказываем.
+    if (ch.stats?.count) return refuse("Notify.KeyMismatch");
+    raw = {}; // голосов ещё не было — терять нечего
   }
   raw[userId] = { scores: clean, overall: mean(Object.values(clean)), at: Date.now() };
 
   ch.stats = computeStatsFromRaw(raw, ch.criteria);
-  ch.voterCount = ch.stats.count;
   ch.enc = await encryptJSON(raw);
 
   await saveChapters(chapters);
@@ -165,14 +172,20 @@ async function _recordVote(chapterId, userId, scores, { openOnly = false } = {})
 
 /* --------------------------------------------------------- my (local) vote -- */
 
+// Память браузера общая у всех, кто за ним входит, поэтому в ключе — пользователь.
+const voteKey = (chapterId) => `${game.user.id}:${chapterId}`;
+
 export function getMyVote(chapterId) {
   const all = game.settings.get(MODULE_ID, SETTING_MYVOTES) ?? {};
-  return all[chapterId] ?? null;
+  return all[voteKey(chapterId)] ?? null;
 }
 
 export async function setMyVote(chapterId, scores) {
   const all = foundry.utils.deepClone(game.settings.get(MODULE_ID, SETTING_MYVOTES) ?? {});
-  all[chapterId] = scores;
+  // Свои голоса за удалённые главы больше не нужны.
+  const live = new Set(getChapters().map((c) => voteKey(c.id)));
+  for (const k of Object.keys(all)) if (k.startsWith(`${game.user.id}:`) && !live.has(k)) delete all[k];
+  all[voteKey(chapterId)] = scores;
   await game.settings.set(MODULE_ID, SETTING_MYVOTES, all);
 }
 
@@ -217,20 +230,18 @@ export function esc(s) {
  */
 export const migrateLegacy = () => serial(_migrateLegacy);
 async function _migrateLegacy() {
-  if (!game.user?.isGM) return;
+  if (!game.user?.isGM || !canEncrypt) return;
   const chapters = getChapters();
   let migrated = 0;
   for (const ch of chapters) {
     if (ch.votes && !ch.enc) {
       ch.criteria ??= getCriteria();
       ch.stats = computeStatsFromRaw(ch.votes, ch.criteria);
-      ch.voterCount = ch.stats.count;
       ch.enc = await encryptJSON(ch.votes);
       delete ch.votes;
       migrated++;
     } else if (!ch.enc) {
       ch.stats ??= emptyStats();
-      ch.voterCount ??= 0;
       ch.enc = await encryptJSON({});
       migrated++;
     }

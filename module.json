@@ -36,8 +36,7 @@
     "npc/styles/npc-cards.css",
     "madness/styles/madness.css",
     "inspect/styles/inspect.css",
-    "loot/styles/loot.css",
-    "styles/catalog.css"
+    "loot/styles/loot.css"
   ],
   "languages": [
     {

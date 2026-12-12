@@ -15,12 +15,12 @@
  */
 
 import {
-  MODULE_ID, SETTING_LAST_TARGET, SETTING_TARGETS, KINDS, KIND_ICONS, FLASH_SECONDS,
-  defaultTarget, newVision, appliesToScene, normalizeLook, isPlainLook, RING_MODES
+  MODULE_ID, SETTING_LAST_TARGET, KINDS, KIND_ICONS, FLASH_SECONDS,
+  defaultTarget, newVision, appliesToScene, normalizeLook, isPlainLook, fileTitle, RING_MODES
 } from "./constants.js";
 import {
   getDeck, getVision, saveVision, deleteVision,
-  getAllTargets, getTarget, updateTarget, isTargetActive,
+  getAllTargets, getTarget, updateTarget, stopAllTargets, isTargetActive,
   isStopped, clearStop,
   getPresets, addPreset, removePreset,
   getMusicPresets, addMusicPreset, removeMusicPreset
@@ -37,10 +37,6 @@ const L = (k) => game.i18n.localize(`burncinema.Madness.${k}`);
 const F = (k, data) => game.i18n.format(`burncinema.Madness.${k}`, data);
 const esc = (s) => foundry.utils.escapeHTML(String(s ?? ""));
 const VIDEO_RE = /\.(webm|mp4|m4v|ogv)$/i;
-
-function basename(p) {
-  return String(p ?? "").split(/[\\/]/).pop().replace(/\.[^.]+$/, "");
-}
 
 function openFilePicker(type, current, onPick) {
   const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
@@ -65,6 +61,7 @@ function emptyDraft(prev = {}) {
     // Не относятся к видению — переживают создание:
     flashSec: prev.flashSec ?? FLASH_SECONDS,
     musicSrc: prev.musicSrc ?? "",
+    musicTrack: prev.musicTrack ?? null, // откуда взят текст в поле: там и название трека
     // Галка изоляции: null — как у цели; иначе выбор ГМ (переживает перерисовку).
     musicIsolate: prev.musicIsolate ?? null
   };
@@ -122,8 +119,11 @@ function objectName(sceneId, collection, id) {
   const doc = scene?.[collection]?.get(id);
   if (!doc) return null;
   if (collection === "tokens") return doc.name;
-  return basename(doc.texture?.src) || `Tile ${id}`;
+  return fileTitle(doc.texture?.src) || `Tile ${id}`;
 }
+
+/** Набор с добавленным id — или без него, если уже был. */
+const toggled = (list, id) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
 
 function selection() {
   return {
@@ -147,6 +147,7 @@ export class MadnessPanel extends HandlebarsApplicationMixin(ApplicationV2) {
   #tab = "play";
   #fineOpen = false;
   #musicOpen = false;
+  #saving = false;
 
   static DEFAULT_OPTIONS = {
     id: "burn-cinema-madness",
@@ -209,6 +210,18 @@ export class MadnessPanel extends HandlebarsApplicationMixin(ApplicationV2) {
   /** Обновить выделенное на сцене в редакторе. */
   static updateSelection() {
     if (this.#instance?.rendered) this.#instance.#paintSelection();
+  }
+
+  /** Поле, в котором печатают, после перерисовки получает фокус от ядра, а место курсора — отсюда. */
+  _preSyncPartState(partId, next, prior, state) {
+    super._preSyncPartState(partId, next, prior, state);
+    const f = prior.querySelector("input[type=text]:focus");
+    if (f) state.caret = { name: f.name, at: [f.selectionStart, f.selectionEnd] };
+  }
+
+  _syncPartState(partId, next, prior, state) {
+    super._syncPartState(partId, next, prior, state);
+    if (state.caret?.name) next.querySelector(`input[name="${state.caret.name}"]`)?.setSelectionRange(...state.caret.at);
   }
 
   /* ----------------------------- Слушатели -------------------------------- */
@@ -308,7 +321,7 @@ export class MadnessPanel extends HandlebarsApplicationMixin(ApplicationV2) {
       case "tint":
         return F("TintDesc", { hue: v.tint?.hue ?? 0, sat: v.tint?.saturation ?? 1, bri: v.tint?.brightness ?? 1 });
       case "sound":
-        return basename(v.sound?.src) || "—";
+        return fileTitle(v.sound?.src) || "—";
     }
     return "";
   }
@@ -316,7 +329,7 @@ export class MadnessPanel extends HandlebarsApplicationMixin(ApplicationV2) {
   #autoName(v) {
     const d = this.#describe(v);
     switch (v.kind) {
-      case "appearance": return v.label || basename(v.img) || d;
+      case "appearance": return v.label || fileTitle(v.img) || d;
       case "phantom": return F("AutoPhantom", { what: d });
       case "vanish": return F("AutoVanish", { what: d });
       case "tint": return F("AutoTint", { hue: v.tint?.hue ?? 0 });
@@ -354,7 +367,7 @@ export class MadnessPanel extends HandlebarsApplicationMixin(ApplicationV2) {
 
     const targets = getAllTargets();
     const full = (t) => foundry.utils.mergeObject(defaultTarget(), t ?? {}, { inplace: false });
-    const activeCount = Object.values(targets).filter((t) => isTargetActive(full(t))).length;
+    const activeCount = Object.entries(targets).filter(([id, t]) => game.users.has(id) && isTargetActive(full(t))).length;
     const music = target?.music ?? defaultTarget().music;
     const needsSelection = ["appearance", "phantom", "vanish"].includes(d.kind);
 
@@ -405,7 +418,8 @@ export class MadnessPanel extends HandlebarsApplicationMixin(ApplicationV2) {
       isSound: d.kind === "sound",
       needsSelection,
       nameStep: d.kind === "appearance" ? 4 : 3,
-      presets: getPresets().map((p) => ({ ...p, on: p.src === d.img })),
+      draftVideo: VIDEO_RE.test(d.img),
+      presets: getPresets().map((p) => ({ ...p, on: p.src === d.img, video: VIDEO_RE.test(p.src) })),
       fineOpen: this.#fineOpen,
       lookSummary: d.kind === "appearance" ? lookSummary(lookFromDraft(d)) : "",
       ringModes: RING_MODES.map((m) => ({ value: m, label: L(`LookRingMode.${m}`), selected: d.lookRing === m })),
@@ -440,7 +454,8 @@ export class MadnessPanel extends HandlebarsApplicationMixin(ApplicationV2) {
     if (s.sceneId && s.sceneId !== canvas.scene?.id) {
       parts.push(F("StatusOtherScene", { name: game.scenes.get(s.sceneId)?.name ?? "?" }));
     }
-    if (s.music) parts.push(L("StatusMusic"));
+    if (s.musicFailed) parts.push(`⚠ ${L("StatusMusicFailed")}`);
+    else if (s.music) parts.push(L("StatusMusic"));
     for (const p of s.problems ?? []) {
       const v = deck.get(p.id);
       const name = v ? (v.name || this.#autoName(v)) : "?";
@@ -460,7 +475,7 @@ export class MadnessPanel extends HandlebarsApplicationMixin(ApplicationV2) {
     const items = [
       ...tokens.map((t) => ({ name: t.document.name, img: t.document.texture?.src })),
       ...(d.kind === "appearance" ? [] : tiles.map((t) => ({
-        name: basename(t.document.texture?.src) || "Tile", img: t.document.texture?.src
+        name: fileTitle(t.document.texture?.src) || "Tile", img: t.document.texture?.src
       })))
     ];
     const chip = (x) => `<span class="bm-tokchip">${x.img && !VIDEO_RE.test(x.img) ? `<img src="${esc(x.img)}">` : ""}${esc(x.name)}</span>`;
@@ -489,6 +504,7 @@ export class MadnessPanel extends HandlebarsApplicationMixin(ApplicationV2) {
     const id = el.dataset.userId;
     if (!id || id === this.#userId) return;
     this.#userId = id;
+    this.#draft.musicIsolate = null; // галка — как у этой цели, а не у прошлой
     this.render();
     dispatch("ping", null);
     await game.settings.set(MODULE_ID, SETTING_LAST_TARGET, id);
@@ -513,17 +529,14 @@ export class MadnessPanel extends HandlebarsApplicationMixin(ApplicationV2) {
    *  Фоновый набор остаётся — это настройка, а не показ. */
   static async #onClearTarget() {
     const userId = this.#currentUserId();
-    if (userId) await updateTarget(userId, { intensity: 0, held: [], music: { enabled: false } });
+    if (!userId) return;
+    await updateTarget(userId, { intensity: 0, held: [], music: { enabled: false } });
+    dispatch("clear", userId); // и вспышку, что идёт сейчас
   }
 
   static async #onStopAll() {
-    const all = getAllTargets();
-    for (const t of Object.values(all)) {
-      t.intensity = 0;
-      t.held = [];
-      if (t.music) t.music.enabled = false;
-    }
-    await game.settings.set(MODULE_ID, SETTING_TARGETS, all);
+    await stopAllTargets();
+    dispatch("clear", null);
     ui.notifications.info(L("AllOff"));
   }
 
@@ -551,20 +564,15 @@ export class MadnessPanel extends HandlebarsApplicationMixin(ApplicationV2) {
     const userId = this.#currentUserId();
     const id = MadnessPanel.#visionId(el);
     if (!userId || !id) return;
-    const held = new Set(getTarget(userId).held);
-    if (held.has(id)) held.delete(id); else held.add(id);
-    await updateTarget(userId, { held: [...held] });
+    await updateTarget(userId, (t) => ({ held: toggled(t.held, id) }));
   }
 
   static async #onToggleAmbient(_ev, el) {
     const userId = this.#currentUserId();
     const id = MadnessPanel.#visionId(el);
     if (!userId || !id) return;
-    const t = getTarget(userId);
-    const ambient = new Set(t.ambient);
-    if (ambient.has(id)) ambient.delete(id); else ambient.add(id);
-    await updateTarget(userId, { ambient: [...ambient] });
-    if (ambient.size && !t.intensity) ui.notifications.info(L("AmbientNeedsIntensity"));
+    const t = await updateTarget(userId, (cur) => ({ ambient: toggled(cur.ambient, id) }));
+    if (t.ambient.length && !t.intensity) ui.notifications.info(L("AmbientNeedsIntensity"));
   }
 
   static #onEditVision(_ev, el) {
@@ -574,7 +582,8 @@ export class MadnessPanel extends HandlebarsApplicationMixin(ApplicationV2) {
       ...emptyDraft(this.#draft),
       editingId: v.id,
       kind: v.kind,
-      name: v.name ?? "",
+      // Придуманное название — не своё: поправят видение, и оно придумается заново.
+      name: v.name === this.#autoName(v) ? "" : (v.name ?? ""),
       img: v.img ?? "",
       label: v.label ?? "",
       byActor: (v.actors?.length ?? 0) > 0,
@@ -623,8 +632,8 @@ export class MadnessPanel extends HandlebarsApplicationMixin(ApplicationV2) {
   static async #onSavePreset() {
     const src = String(this.#draft.img ?? "").trim();
     if (!src) return ui.notifications.warn(L("NeedImage"));
-    await addPreset(basename(src), src);
-    ui.notifications.info(F("PresetSaved", { name: basename(src) }));
+    await addPreset(fileTitle(src), src);
+    ui.notifications.info(F("PresetSaved", { name: fileTitle(src) }));
   }
 
   static #onUsePreset(_ev, el) {
@@ -648,31 +657,37 @@ export class MadnessPanel extends HandlebarsApplicationMixin(ApplicationV2) {
     this.render();
   }
 
-  static async #onSubmitVision() {
-    await this.#submit(false);
+  static async #onSubmitVision(ev) {
+    if (!(ev.detail > 1)) await this.#submit(false); // второй щелчок двойного — не второе видение
   }
 
   /** Создать и сразу держать у выбранного игрока — и перейти на «Игру». */
-  static async #onSubmitAndHold() {
-    await this.#submit(true);
+  static async #onSubmitAndHold(ev) {
+    if (!(ev.detail > 1)) await this.#submit(true);
   }
 
   async #submit(hold) {
+    if (this.#saving) return;
+    this.#saving = true;
+    try { await this.#save(hold); } finally { this.#saving = false; }
+  }
+
+  async #save(hold) {
     const v = this.#buildVision();
     if (!v) return;
-    const editing = !!this.#draft.editingId;
+    // Пока пишется, могут открыть другое видение или другого игрока — их не трогаем.
+    const draft = this.#draft;
+    const userId = hold ? this.#currentUserId() : null;
+    const editing = !!draft.editingId;
     const toHide = v.kind === "phantom" && this.#draft.autoHide ? this.#visibleObjects(v) : null;
     await saveVision(v);
     if (toHide) await this.#hideObjects(v.sceneId, toHide);
-    const userId = hold ? this.#currentUserId() : null;
-    if (userId) {
-      const held = new Set(getTarget(userId).held);
-      held.add(v.id);
-      await updateTarget(userId, { held: [...held] });
-      this.#tab = "play";
-    }
+    if (userId) await updateTarget(userId, (t) => ({ held: [...new Set([...t.held, v.id])] }));
     ui.notifications.info(F(editing ? "VisionSaved" : "VisionCreated", { name: v.name }));
-    this.#draft = emptyDraft(this.#draft);
+    if (this.#draft === draft) {
+      this.#draft = emptyDraft(draft);
+      if (userId) this.#tab = "play";
+    }
     this.render();
   }
 
@@ -737,7 +752,8 @@ export class MadnessPanel extends HandlebarsApplicationMixin(ApplicationV2) {
       case "sound": {
         const src = String(d.soundSrc ?? "").trim();
         if (!src) return warn("NeedSound");
-        v.sound = { src, volume: Math.max(0, Math.min(1, Number(d.soundVolume) || 0.8)) };
+        const vol = Number(d.soundVolume);
+        v.sound = { src, volume: Number.isFinite(vol) ? Math.max(0, Math.min(1, vol)) : 0.8 };
         v.sceneId = null;
         break;
       }
@@ -767,7 +783,11 @@ export class MadnessPanel extends HandlebarsApplicationMixin(ApplicationV2) {
   /* --------------------------- Музыка безумия ---------------------------- */
 
   #readTrack() {
-    const track = parseTrackInput(this.#draft.musicSrc);
+    const src = String(this.#draft.musicSrc ?? "").trim();
+    const kept = this.#draft.musicTrack;
+    // Трек взят кнопкой или из библиотеки, а текст с тех пор не меняли — у него есть название.
+    if (kept && src && (kept.streamUrl || kept.videoId) === src) return { ...kept };
+    const track = parseTrackInput(src);
     if (!track) ui.notifications.warn(L("NeedTrack"));
     return track;
   }
@@ -785,6 +805,7 @@ export class MadnessPanel extends HandlebarsApplicationMixin(ApplicationV2) {
     const t = await currentLazyMusicTrack();
     if (!t) return ui.notifications.warn(L("NoLMTrack"));
     this.#draft.musicSrc = t.streamUrl || t.videoId || "";
+    this.#draft.musicTrack = t;
     this.render();
     ui.notifications.info(F("TrackTaken", { name: t.displayTitle || t.title }));
   }
@@ -799,6 +820,7 @@ export class MadnessPanel extends HandlebarsApplicationMixin(ApplicationV2) {
     const p = getMusicPresets().find((x) => x.id === id);
     if (!p) return;
     this.#draft.musicSrc = p.track?.streamUrl || p.track?.videoId || "";
+    this.#draft.musicTrack = p.track ?? null;
     this.render();
   }
 
@@ -813,6 +835,7 @@ export class MadnessPanel extends HandlebarsApplicationMixin(ApplicationV2) {
     const track = this.#readTrack();
     if (!track) return;
     const isolate = !!this.element.querySelector("[name=music-isolate]")?.checked;
+    this.#draft.musicIsolate = null; // дальше галка показывает сохранённое у цели
     // since — новый запуск: тот же трек можно включить снова, если общая
     // музыка уже сменила его у цели без изоляции.
     await updateTarget(userId, { music: { enabled: true, isolate, track, since: Date.now() } });
@@ -826,8 +849,10 @@ export class MadnessPanel extends HandlebarsApplicationMixin(ApplicationV2) {
 }
 
 /* Выделенное на сцене в редакторе — без перерисовки панели. */
-for (const hook of ["controlToken", "controlTile", "canvasReady"]) {
-  Hooks.on(hook, () => { if (game.user?.isGM) MadnessPanel.updateSelection(); });
+// Рамка на 30 токенов зовёт хук 30 раз — обновляем один.
+const paintSelection = foundry.utils.debounce(() => MadnessPanel.updateSelection(), 50);
+for (const hook of ["controlToken", "controlTile"]) {
+  Hooks.on(hook, () => { if (game.user?.isGM) paintSelection(); });
 }
 // Сменилась сцена у ГМ — колода в панели другая.
 Hooks.on("canvasReady", () => { if (game.user?.isGM) MadnessPanel.refresh(); });

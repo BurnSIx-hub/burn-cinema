@@ -21,9 +21,7 @@
 
   "session-ratings.Chapter.Untitled": "Chapter {n}",
 
-  "session-ratings.Status.Draft": "Draft",
   "session-ratings.Status.Open": "Voting open",
-  "session-ratings.Status.Closed": "Voting closed",
 
   "session-ratings.Form.NewTitle": "New chapter",
   "session-ratings.Form.EditTitle": "Edit chapter",
@@ -55,6 +53,9 @@
   "session-ratings.Notify.GotVote": "{user} rated the chapter {score}",
   "session-ratings.Notify.VotingOpen": "Voting is open — players received the rating window.",
   "session-ratings.Notify.KeyMismatch": "Vote not saved: this browser lacks the key that encrypts the chapter's earlier votes. Import the key under “Encryption key” and ask the player to vote again.",
+  "session-ratings.Notify.NoCrypto": "Vote not stored: the browser encrypts ratings only over https or on localhost. Open Foundry at such an address.",
+  "session-ratings.Notify.VoteNoGM": "No GM in the game — the rating cannot be stored right now. Send it when the GM is back.",
+  "session-ratings.Notify.VoteClosed": "Voting for this chapter is already closed.",
 
   "session-ratings.Card.Header": "Chapter #{n} results",
   "session-ratings.Card.Votes": "Voters: {n}",
@@ -68,5 +69,6 @@
   "session-ratings.Key.Warn": "If you lose the key, the per-player breakdown cannot be recovered (world averages survive). Importing replaces the current key.",
   "session-ratings.Key.DoImport": "Import",
   "session-ratings.Key.Imported": "Key imported.",
+  "session-ratings.Key.Bad": "This is not an encryption key — the previous key is kept.",
   "session-ratings.Key.CannotDecrypt": "Could not decrypt the ratings: this machine has no matching key. Import it via \"Encryption key\"."
 }

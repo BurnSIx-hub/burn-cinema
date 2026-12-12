@@ -24,7 +24,7 @@ function matches(m, { userId, actorId, skill, total }) {
   if (used.has(m.id) || (m.author?.id ?? m.user?.id) !== userId) return false;
   if (skillOf(m) !== skill) return false;
   if (actorId && m.speaker?.actor !== actorId) return false;
-  if (Date.now() - (m.timestamp ?? 0) > MAX_AGE) return false;
+  if (game.time.serverTime - (m.timestamp ?? 0) > MAX_AGE) return false;
   return (m.rolls ?? []).some((roll) => roll.total === total);
 }
 

@@ -43,79 +43,66 @@ async function resolveActor(uuid) {
 }
 
 /**
- * Remove a specific user's ownership entry from an Actor, restoring them to
- * the default ownership level. We read the current ownership object, delete
- * the user's key, and write the whole object back. The `-=key` prefix syntax
- * does not work for the top-level `ownership` field in Foundry v14 — the
- * schema validator rejects it as "not a mapping of user IDs and permission
- * levels".
+ * Забрать у игрока права, выданные ролью. prev — уровень, который был у него
+ * до роли: его возвращаем, иначе пропал бы доступ, выданный самим ГМом.
+ * Объект ownership пишется целиком: `-=key` для него в v14 не проходит.
  */
-async function releaseActorOwnership(actor, userId) {
+async function releaseActorOwnership(actor, userId, prev = null) {
   if (!actor || !userId) return;
   const ownership = foundry.utils.duplicate(actor.ownership ?? {});
   if (!(userId in ownership)) return;
-  delete ownership[userId];
+  if (Number.isInteger(prev)) ownership[userId] = prev;
+  else delete ownership[userId];
   await actor.update({ ownership }, { diff: false, recursive: false });
 }
 
-async function enrichBio(html, { secrets = false } = {}) {
-  // v13/v14 path
+async function enrichBio(html, actor, { secrets = false } = {}) {
   try {
-    const TE = foundry.applications?.ux?.TextEditor?.implementation;
-    if (TE?.enrichHTML) return await TE.enrichHTML(html, { secrets });
-  } catch (e) { /* fall through */ }
-  // Legacy global
-  try {
-    if (globalThis.TextEditor?.enrichHTML) {
-      return await globalThis.TextEditor.enrichHTML(html, { secrets });
-    }
-  } catch (e) { /* fall through */ }
-  return html;
+    return await foundry.applications.ux.TextEditor.implementation.enrichHTML(html, {
+      secrets, relativeTo: actor, rollData: actor?.getRollData?.() ?? {}
+    });
+  } catch (e) {
+    WARN("enrichHTML failed:", e);
+    return html;
+  }
 }
 
 /**
- * Resolve the role title via the Showstopper module if it's installed.
- * Showstopper exposes an async global: `showstopper.getActorIntroTitle(actor)`
- * which returns Promise<string>. It may resolve to an empty string if the
- * actor has no intro title configured — in that case we fall back to the
- * actor's name.
+ * Название роли из модуля Showstopper, если он стоит. Без заданного названия
+ * он ищет его в биографии и обогащает её целиком — дорого, поэтому ответ
+ * держим до следующей правки актёра.
  */
+const _titles = new WeakMap();
 async function getShowstopperTitle(actor) {
-  if (!actor) return undefined;
   const fn = globalThis.showstopper?.getActorIntroTitle;
-  if (typeof fn !== "function") return undefined;
+  if (!actor || typeof fn !== "function") return undefined;
+  const stamp = actor._stats?.modifiedTime ?? null;
+  const hit = _titles.get(actor);
+  if (hit && stamp !== null && hit.stamp === stamp) return hit.title;
+  let title;
   try {
     const v = await fn(actor);
-    if (typeof v === "string" && v.trim()) return v.trim();
+    // приходит кусок HTML: без раскодирования видны «&amp;» и «&nbsp;»
+    if (typeof v === "string") title = foundry.utils.unescapeHTML(v.replace(/&nbsp;/g, " ")).trim() || undefined;
   } catch (e) {
     WARN("showstopper.getActorIntroTitle threw:", e);
   }
-  return undefined;
+  _titles.set(actor, { stamp, title });
+  return title;
 }
 
-/**
- * The "current" role title for a role: showstopper value if available,
- * otherwise the actor name, otherwise whatever roleName is stored on the role.
- */
-async function resolveRoleTitle(role, actor) {
-  return (await getShowstopperTitle(actor)) ?? actor?.name ?? role?.roleName ?? "";
+/** Название роли: заданное ГМом вручную важнее подсказанного Showstopper. */
+async function roleTitle(role, actor) {
+  return (role.customName ? null : await getShowstopperTitle(actor)) ?? role.roleName ?? "";
 }
 
-function userColor(userId) {
-  const c = game.users.get(userId)?.color;
-  if (!c) return "#888888";
-  if (typeof c === "string") return c;
-  return c.css ?? c.toString?.() ?? "#888888";
-}
+const userColor = (userId) => game.users.get(userId)?.color?.css ?? "#888888";
 
 /* -------------------------------------------------------------------------- */
 /*  Socket — players ask the GM to mutate scenes for them                     */
 /* -------------------------------------------------------------------------- */
 
 const REQUEST_FLAG = "request";
-// Verbose dev logging. Set to true if you need to debug player→GM flow.
-const DEBUG = false;
-const LOG = (...args) => { if (DEBUG) console.log(`%c[CastingCall]`, "color:#b88fd8;font-weight:bold", ...args); };
 const WARN = (...args) => console.warn(`%c[CastingCall]`, "color:#b88fd8;font-weight:bold", ...args);
 
 /**
@@ -131,28 +118,33 @@ const WARN = (...args) => console.warn(`%c[CastingCall]`, "color:#b88fd8;font-we
  * Players can set their own user flags without GM permission.
  */
 async function sendRequest(action, payload) {
+  // Без ГМа заявку обработать некому — сказать сразу, а не молчать
+  if (!game.users.activeGM) return void ui.notifications.warn(game.i18n.localize("CASTING.NoGM"));
   const request = {
     action,
     payload,
     userId: game.user.id,
     nonce: foundry.utils.randomID(8),
-    timestamp: Date.now()
+    timestamp: game.time.serverTime
   };
-  LOG("sendRequest →", action, payload);
   await game.user.update({ [`flags.${MODULE_ID}.${REQUEST_FLAG}`]: request }); // raw: setFlag валидирует scope
 }
 
 async function handleUserUpdate(user, changes) {
   // Only the primary active GM processes requests
-  if (!game.user.isGM) return;
-  const activeGM = game.users.find(u => u.isGM && u.active);
-  if (activeGM?.id !== game.user.id) return;
+  if (!game.user.isActiveGM) return;
+  if (!foundry.utils.hasProperty(changes, `flags.${MODULE_ID}.${REQUEST_FLAG}`)) return;
+  await processRequest(user);
+}
 
-  // Only react to changes that include our flag
-  const req = foundry.utils.getProperty(changes, `flags.${MODULE_ID}.${REQUEST_FLAG}`);
-  if (!req || typeof req !== "object") return;
+const requestOf = (user) => user.flags?.[MODULE_ID]?.[REQUEST_FLAG];
+const clearRequest = (user) => user.update({ [`flags.${MODULE_ID}.${REQUEST_FLAG}`]: foundry.data.operators.ForcedDeletion.create() });
 
-  LOG("handleUserUpdate: received request", req, "from user:", user.name);
+async function processRequest(user) {
+  // Заявку берём целиком из документа: в изменениях лежат только поля,
+  // которые отличаются от прошлой заявки, если её ещё не стёрли
+  const req = foundry.utils.duplicate(requestOf(user) ?? null);
+  if (!req?.payload) return;
 
   if (req.action === "takeRole") {
     await gmTakeRole(req.payload.sceneId, req.payload.roleId, user);
@@ -160,9 +152,11 @@ async function handleUserUpdate(user, changes) {
     await gmLeaveRole(req.payload.sceneId, req.payload.roleId, user);
   }
 
-  // Clear the flag so future requests with same content still trigger updates
+  // Clear the flag so future requests with same content still trigger updates.
+  // Если за это время пришла новая заявка, стирать её нельзя.
+  if (requestOf(user)?.nonce !== req.nonce) return;
   try {
-    await user.update({ [`flags.${MODULE_ID}.${REQUEST_FLAG}`]: foundry.data.operators.ForcedDeletion.create() });
+    await clearRequest(user);
   } catch (e) { /* the user may not be GM-updatable in some edge cases */ }
 }
 
@@ -183,20 +177,39 @@ function serial(fn) {
   return p;
 }
 
-/** Записать takenBy поверх свежего снимка сцен. changes: [[roleId, userId|null]]. */
+/**
+ * Записать takenBy поверх свежего снимка сцен.
+ * changes: [[roleId, userId|null, уровень прав игрока до роли]].
+ */
 async function writeTaken(changes) {
   const scenes = getScenes();
   for (const s of scenes) for (const r of s.roles ?? []) {
-    for (const [id, who] of changes) if (r.id === id) r.takenBy = who;
+    for (const [id, who, prev] of changes) if (r.id === id) Object.assign(r, { takenBy: who, prevLevel: prev ?? null });
   }
   await setScenes(scenes);
 }
+
+/**
+ * Правка сценок ГМом — в той же очереди и поверх свежего снимка: пока открыт
+ * диалог, игроки разбирают роли, и запись старого снимка стёрла бы их выбор.
+ * fn — без await; вернула false — писать нечего.
+ */
+const mutateScenes = (fn) => serial(async () => {
+  const scenes = getScenes();
+  if (fn(scenes) !== false) await setScenes(scenes);
+});
+
+/** Освободить занятые роли сценки (все или перечисленные) и вернуть права. */
+const releaseRoles = (sceneId, roleIds = null) => serial(async () => {
+  const roles = findScene(getScenes(), sceneId)?.roles.filter(r => r.takenBy && (!roleIds || roleIds.includes(r.id))) ?? [];
+  for (const r of roles) await releaseActorOwnership(await resolveActor(r.actorUuid), r.takenBy, r.prevLevel);
+  if (roles.length) await writeTaken(roles.map(r => [r.id, null]));
+});
 
 const gmTakeRole = (sceneId, roleId, user) => serial(() => takeRole(sceneId, roleId, user));
 const gmLeaveRole = (sceneId, roleId, user) => serial(() => leaveRole(sceneId, roleId, user));
 
 async function takeRole(sceneId, roleId, user) {
-  LOG("gmTakeRole called", { sceneId, roleId, userName: user?.name });
   const scenes = getScenes();
   const scene = findScene(scenes, sceneId);
   const role = findRole(scene, roleId);
@@ -213,10 +226,7 @@ async function takeRole(sceneId, roleId, user) {
   }
 
   // Already taken by someone else? Block.
-  if (role.takenBy && role.takenBy !== user.id) {
-    LOG("gmTakeRole: blocked, taken by", role.takenBy);
-    return;
-  }
+  if (role.takenBy && role.takenBy !== user.id) return;
 
   const actor = await resolveActor(role.actorUuid);
   if (!actor) {
@@ -233,7 +243,7 @@ async function takeRole(sceneId, roleId, user) {
       if (r.takenBy !== user.id) continue;
       const prevActor = await resolveActor(r.actorUuid);
       if (prevActor) {
-        await releaseActorOwnership(prevActor, user.id);
+        await releaseActorOwnership(prevActor, user.id, r.prevLevel);
       }
       changes.push([r.id, null]);
     }
@@ -241,12 +251,12 @@ async function takeRole(sceneId, roleId, user) {
 
   // Grant ownership: set OWNER for this user
   const ownership = foundry.utils.duplicate(actor.ownership ?? {});
+  const prev = role.takenBy === user.id ? role.prevLevel : ownership[user.id];
   ownership[user.id] = CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER;
   await actor.update({ ownership });
 
-  changes.push([roleId, user.id]);
+  changes.push([roleId, user.id, prev]);
   await writeTaken(changes);
-  refreshAllOpenApps();
 }
 
 async function leaveRole(sceneId, roleId, user) {
@@ -260,11 +270,10 @@ async function leaveRole(sceneId, roleId, user) {
 
   const actor = await resolveActor(role.actorUuid);
   if (actor && role.takenBy) {
-    await releaseActorOwnership(actor, role.takenBy);
+    await releaseActorOwnership(actor, role.takenBy, role.prevLevel);
   }
 
   await writeTaken([[roleId, null]]);
-  refreshAllOpenApps();
 }
 
 /* -------------------------------------------------------------------------- */
@@ -272,46 +281,25 @@ async function leaveRole(sceneId, roleId, user) {
 /* -------------------------------------------------------------------------- */
 
 function refreshAllOpenApps() {
-  for (const app of Object.values(ui.windows)) {
-    if (app instanceof SceneManagerApp || app instanceof ScenePickerApp) {
-      app.render(false);
-    }
-  }
-  // ApplicationV2 instances live in foundry.applications.instances
-  if (foundry.applications?.instances) {
-    for (const app of foundry.applications.instances.values()) {
-      if (app instanceof SceneManagerApp || app instanceof ScenePickerApp) {
-        app.render(false);
-      }
-    }
-  }
+  for (const app of [_manager, _picker]) if (app?.rendered) app.render();
 }
 
-/**
- * Open an image in a popout viewer. Foundry's ImagePopout supports a few
- * different shapes across versions; we try them in order.
- */
+// По одному окну каждого вида: повторный щелчок поднимает открытое,
+// а не заменяет его новым с потерей выбора и места на экране
+let _manager = null, _picker = null;
+function openCastingApp(sceneId = null) {
+  const app = game.user.isGM ? (_manager ??= new SceneManagerApp()) : (_picker ??= new ScenePickerApp());
+  if (sceneId && app.selectedSceneId !== sceneId) {
+    app.selectedSceneId = sceneId;
+    app.selectedRoleId = null;
+  }
+  return app.render({ force: true });
+}
+
+/** Open an image in a popout viewer. */
 function openImagePopout(src, title) {
   if (!src) return;
-  const Popout =
-    foundry.applications?.apps?.ImagePopout
-    ?? globalThis.ImagePopout;
-  if (!Popout) return;
-
-  try {
-    // v13+ AppV2 signature: new ImagePopout({ src, window: { title } }).render(true)
-    const app = new Popout({ src, window: { title: title || "" } });
-    if (typeof app.render === "function") {
-      app.render(true);
-      return;
-    }
-  } catch (e) { /* try legacy */ }
-
-  try {
-    // Legacy: new ImagePopout(src, { title }).render(true)
-    const app = new Popout(src, { title: title || "" });
-    app.render(true);
-  } catch (e) { /* nothing we can do */ }
+  new foundry.applications.apps.ImagePopout({ src, window: { title: title || "" } }).render({ force: true });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -341,7 +329,7 @@ class SceneManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
   };
 
   static PARTS = {
-    main: { template: "modules/burn-cinema/casting/templates/manager.hbs" }
+    main: { template: "modules/burn-cinema/casting/templates/manager.hbs", scrollable: [".roles-list"] }
   };
 
   /** @type {string|null} currently selected scene id */
@@ -351,33 +339,17 @@ class SceneManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
   async _prepareContext(_options) {
     const scenes = getScenes();
-    if (!this.selectedSceneId && scenes.length) {
-      this.selectedSceneId = scenes[0].id;
+    if (!findScene(scenes, this.selectedSceneId)) {
+      this.selectedSceneId = scenes[0]?.id ?? null;
+      this.selectedRoleId = null;
     }
     const scene = findScene(scenes, this.selectedSceneId) ?? null;
-
-    // GM-side: re-sync stored roleName from Showstopper if it has drifted.
-    // Player clients see the result via the updateSetting hook.
-    let mutated = false;
-    if (scene) {
-      for (const role of scene.roles) {
-        const actor = await resolveActor(role.actorUuid);
-        const ss = await getShowstopperTitle(actor);
-        if (ss && ss !== role.roleName) {
-          role.roleName = ss;
-          mutated = true;
-        }
-      }
-    }
-    if (mutated) {
-      // Schedule the write outside this render tick to avoid recursion
-      Promise.resolve().then(() => setScenes(scenes));
-    }
 
     const roles = [];
     if (scene) {
       for (const role of scene.roles) {
         const actor = await resolveActor(role.actorUuid);
+        role.roleName = await roleTitle(role, actor);
         roles.push({
           id: role.id,
           roleName: role.roleName || "",
@@ -401,7 +373,7 @@ class SceneManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
                    ?? actor.system?.biography
                    ?? "";
           const enriched = bio
-            ? await enrichBio(bio, { secrets: game.user.isGM })
+            ? await enrichBio(bio, actor, { secrets: true })
             : `<p class="empty">${game.i18n.localize("CASTING.NoBiography")}</p>`;
           rightPane = {
             isEmpty: false,
@@ -433,8 +405,7 @@ class SceneManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
       hasScenes: scenes.length > 0,
       scene,
       roles,
-      rightPane,
-      isGM: game.user.isGM
+      rightPane
     };
   }
 
@@ -460,7 +431,7 @@ class SceneManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
       el.addEventListener("click", ev => {
         if (ev.target.closest("[data-action]")) return; // let action buttons handle
         this.selectedRoleId = el.dataset.roleId;
-        this.render(false);
+        this.render();
       });
     });
 
@@ -472,9 +443,12 @@ class SceneManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
       });
     }
 
+    // Раскрыть секрет биографии отсюда нельзя — не показывать кнопку
+    root.querySelectorAll(".cc-bio secret-block").forEach(b => { b.revealable = false; });
+
     // Drop zone for adding Actors to scene
     const dropZone = root.querySelector(".roles-list");
-    if (dropZone && game.user.isGM) {
+    if (dropZone) {
       dropZone.addEventListener("dragover", ev => {
         ev.preventDefault();
         dropZone.classList.add("drag-over");
@@ -509,78 +483,68 @@ class SceneManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
     catch (e) { return; }
     if (data?.type !== "Actor") return;
 
-    const actor = await resolveActor(data.uuid);
+    const sceneId = this.selectedSceneId;
+    let actor = await resolveActor(data.uuid);
+    if (!actor || !sceneId) return;
+    // Права на актёра из сборника игроку не выдать — роль получает его копия в мире
+    if (actor.pack) actor = await game.actors.importFromCompendium(game.packs.get(actor.pack), actor.id);
     if (!actor) return;
 
-    const scenes = getScenes();
-    const scene = findScene(scenes, this.selectedSceneId);
-    if (!scene) return;
-
-    scene.roles.push({
-      id: makeId(),
-      actorUuid: actor.uuid,
-      // Prefer Showstopper's intro title; fall back to the actor name
-      roleName: await resolveRoleTitle(null, actor),
-      takenBy: null
+    // Prefer Showstopper's intro title; fall back to the actor name
+    const role = { id: makeId(), actorUuid: actor.uuid, roleName: (await getShowstopperTitle(actor)) ?? actor.name, takenBy: null };
+    await mutateScenes(scenes => {
+      const scene = findScene(scenes, sceneId);
+      if (!scene) return false;
+      scene.roles.push(role);
     });
-    await setScenes(scenes);
-    this.render(false);
   }
 
   async _editRoleName(roleId) {
-    const scenes = getScenes();
-    const scene = findScene(scenes, this.selectedSceneId);
-    const role = findRole(scene, roleId);
+    const sceneId = this.selectedSceneId;
+    const role = findRole(findScene(getScenes(), sceneId), roleId);
     if (!role) return;
+    const before = await roleTitle(role, await resolveActor(role.actorUuid));
 
     const newName = await DialogV2.prompt({
       window: { title: game.i18n.localize("CASTING.RoleName") },
-      content: `<input type="text" name="rn" value="${foundry.utils.escapeHTML(role.roleName ?? "")}" placeholder="${game.i18n.localize("CASTING.RoleNamePlaceholder")}" style="width:100%;" autofocus />`,
+      content: `<input type="text" name="rn" value="${foundry.utils.escapeHTML(before)}" placeholder="${game.i18n.localize("CASTING.RoleNamePlaceholder")}" style="width:100%;" autofocus />`,
       ok: {
         label: game.i18n.localize("CASTING.SaveAndClose"),
         callback: (_ev, button) => button.form.elements.rn.value
       }
     }).catch(() => null);
 
-    if (newName === null) return;
-    role.roleName = newName;
-    await setScenes(scenes);
-    this.render(false);
+    if (typeof newName !== "string" || newName === before) return;
+    await mutateScenes(scenes => {
+      const r = findRole(findScene(scenes, sceneId), roleId);
+      if (!r) return false;
+      r.roleName = newName;
+      r.customName = !!newName.trim(); // пустое — снова брать из Showstopper
+    });
   }
 
   async _removeRole(roleId) {
-    const scenes = getScenes();
-    const scene = findScene(scenes, this.selectedSceneId);
-    const role = findRole(scene, roleId);
+    const sceneId = this.selectedSceneId;
+    const role = findRole(findScene(getScenes(), sceneId), roleId);
     if (!role) return;
 
     const confirmed = await DialogV2.confirm({
       window: { title: game.i18n.localize("CASTING.RemoveRole") },
-      content: `<p>${game.i18n.format("CASTING.RemoveRoleConfirm", { name: role.roleName || "" })}</p>`
+      content: `<p>${game.i18n.format("CASTING.RemoveRoleConfirm", { name: foundry.utils.escapeHTML(role.roleName || "") })}</p>`
     }).catch(() => false);
     if (!confirmed) return;
 
-    // If taken, release ownership first
-    if (role.takenBy) {
-      const actor = await resolveActor(role.actorUuid);
-      if (actor) {
-        await releaseActorOwnership(actor, role.takenBy);
-      }
-    }
-
-    scene.roles = scene.roles.filter(r => r.id !== roleId);
     if (this.selectedRoleId === roleId) this.selectedRoleId = null;
-    await setScenes(scenes);
-    this.render(false);
+    await releaseRoles(sceneId, [roleId]); // If taken, release ownership first
+    await mutateScenes(scenes => {
+      const scene = findScene(scenes, sceneId);
+      if (!scene) return false;
+      scene.roles = scene.roles.filter(r => r.id !== roleId);
+    });
   }
 
   async _releaseRole(roleId) {
-    const scenes = getScenes();
-    const scene = findScene(scenes, this.selectedSceneId);
-    const role = findRole(scene, roleId);
-    if (!role || !role.takenBy) return;
-    await gmLeaveRole(scene.id, role.id, game.user);
-    this.render(false);
+    await releaseRoles(this.selectedSceneId, [roleId]);
   }
 
   /* ----------------------------- static actions ----------------------------- */
@@ -596,27 +560,24 @@ class SceneManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
     }).catch(() => null);
     if (!name) return;
 
-    const scenes = getScenes();
     const newScene = { id: makeId(), name, isActive: false, roles: [] };
-    scenes.push(newScene);
-    await setScenes(scenes);
+    await mutateScenes(scenes => { scenes.push(newScene); });
     this.selectedSceneId = newScene.id;
     this.selectedRoleId = null;
-    this.render(false);
+    this.render();
   }
 
   static async #onOpenScene(event, target) {
     const id = target.dataset.sceneId;
     this.selectedSceneId = id;
     this.selectedRoleId = null;
-    this.render(false);
+    this.render();
   }
 
   static async #onRenameScene(event, target) {
     event.stopPropagation();
     const id = target.dataset.sceneId;
-    const scenes = getScenes();
-    const scene = findScene(scenes, id);
+    const scene = findScene(getScenes(), id);
     if (!scene) return;
 
     const newName = await DialogV2.prompt({
@@ -628,59 +589,47 @@ class SceneManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
       }
     }).catch(() => null);
     if (!newName) return;
-    scene.name = newName;
-    await setScenes(scenes);
-    this.render(false);
+    await mutateScenes(scenes => {
+      const s = findScene(scenes, id);
+      if (!s) return false;
+      s.name = newName;
+    });
   }
 
   static async #onDeleteScene(event, target) {
     event.stopPropagation();
     const id = target.dataset.sceneId;
-    const scenes = getScenes();
-    const scene = findScene(scenes, id);
+    const scene = findScene(getScenes(), id);
     if (!scene) return;
 
     const confirmed = await DialogV2.confirm({
       window: { title: game.i18n.localize("CASTING.DeleteScene") },
-      content: `<p>${game.i18n.format("CASTING.DeleteSceneConfirm", { name: scene.name })}</p>`
+      content: `<p>${game.i18n.format("CASTING.DeleteSceneConfirm", { name: foundry.utils.escapeHTML(scene.name) })}</p>`
     }).catch(() => false);
     if (!confirmed) return;
 
-    // Release all taken roles' ownership first
-    for (const role of scene.roles) {
-      if (role.takenBy) {
-        const actor = await resolveActor(role.actorUuid);
-        if (actor) {
-          await releaseActorOwnership(actor, role.takenBy);
-        }
-      }
-    }
-
-    const filtered = scenes.filter(s => s.id !== id);
-    await setScenes(filtered);
-    if (this.selectedSceneId === id) {
-      this.selectedSceneId = filtered[0]?.id ?? null;
-      this.selectedRoleId = null;
-    }
-    this.render(false);
+    await releaseRoles(id); // Release all taken roles' ownership first
+    await mutateScenes(scenes => {
+      const i = scenes.findIndex(s => s.id === id);
+      if (i < 0) return false;
+      scenes.splice(i, 1);
+    });
   }
 
   static async #onToggleActive(event, target) {
     event.stopPropagation();
     const id = target.dataset.sceneId;
-    const scenes = getScenes();
-    const scene = findScene(scenes, id);
-    if (!scene) return;
-    scene.isActive = !scene.isActive;
-    await setScenes(scenes);
-    this.render(false);
+    await mutateScenes(scenes => {
+      const scene = findScene(scenes, id);
+      if (!scene) return false;
+      scene.isActive = !scene.isActive;
+    });
   }
 
   static async #onReleaseAll(event, target) {
     event.stopPropagation();
     const id = target.dataset.sceneId;
-    const scenes = getScenes();
-    const scene = findScene(scenes, id);
+    const scene = findScene(getScenes(), id);
     if (!scene) return;
 
     const takenRoles = scene.roles.filter(r => r.takenBy);
@@ -695,14 +644,7 @@ class SceneManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
     }).catch(() => false);
     if (!confirmed) return;
 
-    for (const role of takenRoles) {
-      const actor = await resolveActor(role.actorUuid);
-      if (actor) await releaseActorOwnership(actor, role.takenBy);
-      role.takenBy = null;
-    }
-
-    await setScenes(scenes);
-    refreshAllOpenApps();
+    await releaseRoles(id);
   }
 }
 
@@ -730,7 +672,7 @@ class ScenePickerApp extends HandlebarsApplicationMixin(ApplicationV2) {
   };
 
   static PARTS = {
-    main: { template: "modules/burn-cinema/casting/templates/picker.hbs" }
+    main: { template: "modules/burn-cinema/casting/templates/picker.hbs", scrollable: [".roles-list"] }
   };
 
   selectedSceneId = null;
@@ -742,6 +684,7 @@ class ScenePickerApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
     if (!this.selectedSceneId || !scenes.find(s => s.id === this.selectedSceneId)) {
       this.selectedSceneId = scenes[0]?.id ?? null;
+      this.selectedRoleId = null;
     }
     const scene = findScene(scenes, this.selectedSceneId) ?? null;
 
@@ -751,10 +694,9 @@ class ScenePickerApp extends HandlebarsApplicationMixin(ApplicationV2) {
         const actor = await resolveActor(role.actorUuid);
         const isMine = role.takenBy === game.user.id;
         const isTakenByOther = role.takenBy && !isMine;
-        const liveRoleName = (await getShowstopperTitle(actor)) ?? role.roleName ?? "";
         roles.push({
           id: role.id,
-          roleName: liveRoleName,
+          roleName: await roleTitle(role, actor),
           actorName: actor?.name ?? game.i18n.localize("CASTING.ActorNotFound"),
           actorImg: actor?.img ?? "icons/svg/mystery-man.svg",
           isTakenByOther,
@@ -776,7 +718,7 @@ class ScenePickerApp extends HandlebarsApplicationMixin(ApplicationV2) {
                    ?? actor.system?.biography
                    ?? "";
           const enriched = bio
-            ? await enrichBio(bio, { secrets: false })
+            ? await enrichBio(bio, actor)
             : `<p class="empty">${game.i18n.localize("CASTING.NoBiography")}</p>`;
           const isMine = role.takenBy === game.user.id;
           const isTakenByOther = !!(role.takenBy && !isMine);
@@ -784,7 +726,7 @@ class ScenePickerApp extends HandlebarsApplicationMixin(ApplicationV2) {
             isEmpty: false,
             isMissing: false,
             roleId: role.id,
-            roleName: (await getShowstopperTitle(actor)) ?? role.roleName ?? "",
+            roleName: await roleTitle(role, actor),
             actorName: actor.name,
             actorImg: actor.img,
             biography: enriched,
@@ -835,7 +777,7 @@ class ScenePickerApp extends HandlebarsApplicationMixin(ApplicationV2) {
         if (ev.target.closest("[data-action]")) return;
         if (el.tagName === "BUTTON") return; // buttons handled by data-action
         this.selectedRoleId = el.dataset.roleId;
-        this.render(false);
+        this.render();
       });
     });
 
@@ -846,39 +788,22 @@ class ScenePickerApp extends HandlebarsApplicationMixin(ApplicationV2) {
         openImagePopout(bigPortrait.getAttribute("src"), bigPortrait.dataset.imgName);
       });
     }
-
-    // Fallback: direct click handlers on the CTA buttons in case actions binding misfires
-    const takeBtn = root.querySelector('button[data-action="takeRole"]');
-    if (takeBtn) {
-      takeBtn.addEventListener("click", (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        ScenePickerApp.#onTakeRole.call(this, ev, takeBtn);
-      });
-    }
-    const leaveBtn = root.querySelector('button[data-action="leaveRole"]');
-    if (leaveBtn) {
-      leaveBtn.addEventListener("click", (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        ScenePickerApp.#onLeaveRole.call(this, ev, leaveBtn);
-      });
-    }
   }
 
   static async #onOpenScene(_event, target) {
     this.selectedSceneId = target.dataset.sceneId;
     this.selectedRoleId = null;
-    this.render(false);
+    this.render();
   }
 
   static async #onTakeRole(_event, target) {
     const roleId = target.dataset.roleId;
-    if (!roleId || !this.selectedSceneId) return;
+    const sceneId = this.selectedSceneId; // пока открыт вопрос, ГМ может сменить сценку
+    if (!roleId || !sceneId) return;
 
     // Client-side guard so player sees feedback immediately
     const scenes = getScenes();
-    const scene = findScene(scenes, this.selectedSceneId);
+    const scene = findScene(scenes, sceneId);
     const role = findRole(scene, roleId);
     if (role?.takenBy && role.takenBy !== game.user.id) {
       ui.notifications?.warn(game.i18n.localize("CASTING.CannotTake"));
@@ -899,16 +824,16 @@ class ScenePickerApp extends HandlebarsApplicationMixin(ApplicationV2) {
       if (currentRoleName !== null) {
         const ok = await DialogV2.confirm({
           window: { title: game.i18n.localize("CASTING.SwitchRoleTitle") },
-          content: `<p>${game.i18n.format("CASTING.SwitchRoleConfirm", { name: currentRoleName })}</p>`
+          content: `<p>${game.i18n.format("CASTING.SwitchRoleConfirm", { name: foundry.utils.escapeHTML(currentRoleName) })}</p>`
         }).catch(() => false);
         if (!ok) return;
       }
     }
 
     if (game.user.isGM) {
-      await gmTakeRole(this.selectedSceneId, roleId, game.user);
+      await gmTakeRole(sceneId, roleId, game.user);
     } else {
-      await sendRequest("takeRole", { sceneId: this.selectedSceneId, roleId });
+      await sendRequest("takeRole", { sceneId, roleId });
     }
   }
 
@@ -933,7 +858,8 @@ Hooks.once("init", () => {
     scope: "world",
     config: false,
     type: Array,
-    default: []
+    default: [],
+    onChange: onScenesChanged
   });
 });
 
@@ -950,21 +876,22 @@ Hooks.once("ready", () => {
   // immediately so they see what's going on. We snapshot afterwards so the
   // updateSetting hook doesn't re-trigger autoopen for the same scene.
   if (!game.user.isGM) {
-    const active = getScenes().filter(s => s.isActive);
-    if (active.length) {
-      const app = new ScenePickerApp();
-      app.selectedSceneId = active[0].id;
-      app.render(true);
-    }
+    const active = getScenes().find(s => s.isActive);
+    if (active) openCastingApp(active.id);
   }
   refreshActiveSnapshot();
 
+  // Заявки, пришедшие, пока ГМ перезагружал страницу: свежие выполнить, старые стереть
+  if (game.user.isActiveGM) for (const user of game.users) {
+    const req = requestOf(user);
+    if (!req) continue;
+    const fresh = game.time.serverTime - (req.timestamp ?? 0) < 120_000;
+    (fresh ? processRequest(user) : clearRequest(user)).catch(err => WARN("pending request:", err));
+  }
+
   // Expose API
   (game.burnCinema ??= {}).casting = { // бывший game.modules.get("casting-call").api
-    openManager: () => {
-      if (game.user.isGM) new SceneManagerApp().render(true);
-      else new ScenePickerApp().render(true);
-    },
+    openManager: () => openCastingApp(),
     openScene: (sceneName) => {
       const scenes = getScenes();
       const scene = scenes.find(s => s.name === sceneName || s.id === sceneName);
@@ -972,26 +899,19 @@ Hooks.once("ready", () => {
         ui.notifications?.warn(`Casting Call: scene "${sceneName}" not found`);
         return;
       }
-      const App = game.user.isGM ? SceneManagerApp : ScenePickerApp;
-      const app = new App();
-      app.selectedSceneId = scene.id;
-      app.render(true);
+      openCastingApp(scene.id);
     }
   };
 });
 
-// Refresh open apps on world setting change (for live multi-client sync)
-Hooks.on("updateSetting", (setting) => {
-  if (setting.key === `${MODULE_ID}.${SETTING_SCENES}`) {
-    maybeAutoOpenPicker();
-    refreshAllOpenApps();
-    // Re-render left toolbar so the player's "Сценки" button can appear or
-    // disappear as scenes are activated / deactivated.
-    if (!game.user.isGM) {
-      ui.controls?.render(true);
-    }
-  }
-});
+/** Сценки изменились — у любого клиента, в том числе при самой первой записи. */
+function onScenesChanged() {
+  if (!game.ready) return;
+  maybeAutoOpenPicker();
+  refreshAllOpenApps();
+  // Без BurnHub кнопка игрока на панели слоёв видна, только пока есть активная сценка
+  if (!game.user.isGM && !game.modules.get("burnhub")?.active) ui.controls?.render({ reset: true });
+}
 
 /* -------------------------------------------------------------------------- */
 /*  Scene Controls — button inside the Token Controls category                */
@@ -1013,27 +933,10 @@ Hooks.on("getSceneControlButtons", (controls) => {
     icon: "fas fa-masks-theater",
     button: true,
     visible: true,
-    onClick: () => game.burnCinema.casting.openManager(),
     onChange: () => game.burnCinema.casting.openManager()
   };
 
-  // v13+ shape: controls is an object keyed by category name; each category's
-  // tools is an object too.
-  // v12 shape: controls is an array; each category's tools is an array.
-  if (Array.isArray(controls)) {
-    const tokens = controls.find(c => c.name === "token" || c.name === "tokens");
-    if (tokens) {
-      if (Array.isArray(tokens.tools)) tokens.tools.push(tool);
-      else tokens.tools[tool.name] = tool;
-    }
-  } else if (controls && typeof controls === "object") {
-    const tokens = controls.tokens ?? controls.token;
-    if (tokens) {
-      tokens.tools = tokens.tools ?? {};
-      if (Array.isArray(tokens.tools)) tokens.tools.push(tool);
-      else tokens.tools[tool.name] = tool;
-    }
-  }
+  if (controls.tokens?.tools) controls.tokens.tools[tool.name] = tool;
 });
 
 /* -------------------------------------------------------------------------- */
@@ -1057,32 +960,7 @@ function maybeAutoOpenPicker() {
   const nowActive = scenes.filter(s => s.isActive);
   const newlyActivated = nowActive.find(s => !_activeSceneSnapshot.has(s.id));
   refreshActiveSnapshot();
-  if (!newlyActivated) return;
-
-  // Don't re-open if the player is already viewing the picker
-  const alreadyOpen = findOpenPicker();
-  if (alreadyOpen) {
-    alreadyOpen.selectedSceneId = newlyActivated.id;
-    alreadyOpen.selectedRoleId = null;
-    alreadyOpen.render(false);
-    return;
-  }
-
-  const app = new ScenePickerApp();
-  app.selectedSceneId = newlyActivated.id;
-  app.render(true);
-}
-
-function findOpenPicker() {
-  if (foundry.applications?.instances) {
-    for (const app of foundry.applications.instances.values()) {
-      if (app instanceof ScenePickerApp && app.rendered) return app;
-    }
-  }
-  for (const app of Object.values(ui.windows ?? {})) {
-    if (app instanceof ScenePickerApp && app.rendered) return app;
-  }
-  return null;
+  if (newlyActivated) openCastingApp(newlyActivated.id);
 }
 
 // ─── Экспорт для картотеки Cinema (scripts/catalog.js) ───

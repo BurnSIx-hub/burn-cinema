@@ -89,8 +89,7 @@ export function body(v, look = "hide", face = "") {
 }
 
 /** Лицо тела: видео в <img> не показать, тогда картинка актёра. */
-function faceOf(token) {
-  const td = token?.document;
+export function faceOf(td) {
   const src = [td?.texture?.src, td?.actor?.img].find((s) => s && !/\.(webm|mp4|m4v|ogv)(\?|$)/i.test(s));
   return src ?? "";
 }
@@ -156,7 +155,9 @@ export function openPanel(view, actions, token, onClose) {
   const look = currentLook();
   cur.el.classList.remove(...LOOKS.map((k) => `look-${k}`));
   cur.el.classList.add(`look-${look}`);
-  cur.el.innerHTML = body(view, look, faceOf(token ?? canvas.tokens?.get(view.bodyId)));
+  const top = same ? cur.el.querySelector(".blp-grid")?.scrollTop : 0;
+  cur.el.innerHTML = body(view, look, faceOf((token ?? canvas.tokens?.get(view.bodyId))?.document));
+  if (top) { const g = cur.el.querySelector(".blp-grid"); if (g) g.scrollTop = top; }
   if (same) moveTo(cur.el, cur.el.offsetLeft, cur.el.offsetTop);
   else {
     place(cur.el, token);

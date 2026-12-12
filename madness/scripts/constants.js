@@ -146,6 +146,12 @@ export function appliesToScene(vision, sceneId) {
   return !vision.sceneId || vision.sceneId === sceneId;
 }
 
+/** Имя файла без пути и расширения. FilePicker отдаёт путь закодированным («%D0%96…»). */
+export function fileTitle(path) {
+  const raw = String(path ?? "").split("?")[0].split(/[\\/]/).pop().replace(/\.[^.]+$/, "");
+  try { return decodeURIComponent(raw); } catch { return raw; }
+}
+
 /** Целое случайное в [min, max]. */
 export function rand(min, max) {
   return Math.floor(min + Math.random() * (max - min + 1));

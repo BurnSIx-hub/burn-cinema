@@ -172,7 +172,6 @@
 /* Чат */
 .burn-inspect-chat .bic-title { font-weight: 700; margin-bottom: 4px; }
 .burn-inspect-chat .bic-foot { margin-top: 4px; font-size: 0.9em; font-style: italic; opacity: 0.8; }
-.burn-inspect-chat .bic-note { margin-top: 4px; padding-left: 6px; border-left: 3px solid rgba(120, 80, 160, 0.6); }
 
 /* Окно ГМа */
 .burn-inspect-manager .window-content { display: flex; flex-direction: column; gap: 8px; }
@@ -206,10 +205,16 @@
 .burn-inspect-manager .bim-foot { display: flex; justify-content: flex-end; }
 
 /* Заметка ГМа при осмотре — только на экране ГМа */
-.burn-inspect-gmnote {
+.burn-inspect-gmnotes {
   position: absolute;
   right: 330px;
   bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.burn-inspect-gmnote {
+  position: relative;
   width: 320px;
   padding: 10px 14px;
   pointer-events: auto;
@@ -240,3 +245,7 @@
   border: 1px solid rgba(220, 120, 40, 0.5);
   border-radius: 4px;
 }
+
+/* Длинный текст прокручивается: хвостик и крестик — вне прокрутки */
+.burn-inspect-plaque .bip-body { max-height: calc(100vh - 70px); overflow-y: auto; }
+.burn-inspect-gmnote .bign-body { max-height: 50vh; overflow-y: auto; }

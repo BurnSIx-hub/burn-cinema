@@ -1,5 +1,4 @@
 {
-  "burncinema.Madness.Tile": "Восприятие безумия",
   "burncinema.Madness.Title": "Восприятие безумия",
   "burncinema.Madness.Offline": "оффлайн",
   "burncinema.Madness.NoPlayers": "Нет пользователей. Подключите игрока к столу.",
@@ -15,6 +14,7 @@
   "burncinema.Madness.StatusSees": "Видит сейчас",
   "burncinema.Madness.StatusOtherScene": "на сцене «{name}»",
   "burncinema.Madness.StatusMusic": "своя музыка",
+  "burncinema.Madness.StatusMusicFailed": "своя музыка не заиграла",
   "burncinema.Madness.ProblemImg": "облик «{name}» не применён: картинка не загрузилась у цели",
   "burncinema.Madness.ProblemTokens": "облик «{name}» не применён: его токенов нет на сцене цели",
 

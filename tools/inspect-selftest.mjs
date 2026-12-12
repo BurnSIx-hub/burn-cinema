@@ -55,8 +55,16 @@ export async function runInspectTests(check) {
   check("осмотр: файл мира главнее выгрузки", merged.zones[KA].text === "мир", JSON.stringify(merged.zones[KA]));
   check("осмотр: выгрузка Картографа читается", !!merged.zones[KB]);
   check("осмотр: главный файл мира найден", merged.mainFile === `world-beftest-${"1".repeat(32)}.json`, merged.mainFile);
+  // Правленое в Foundry главнее выгрузки, остальное выгрузка обновляет
+  const worldFile = `world-w-${"3".repeat(32)}.json`;
+  const ed = L.mergeStore([
+    { name: worldFile, data: { zones: { [KA]: { text: "ГМ" }, [KB]: { text: "копия" } }, edited: [KA] } },
+    { name: "kartograf-1.json", data: { zones: { [KA]: { text: "к1" }, [KB]: { text: "новое" } } } }
+  ], "w");
+  check("осмотр: правка ГМа главнее, прочее берётся из свежей выгрузки", ed.zones[KA].text === "ГМ" && ed.zones[KB].text === "новое" && ed.kept.size === 2);
+  check("осмотр: файл мира «w-2» не принимается за файл мира «w»", !L.isWorldFile(`world-w-2-${"3".repeat(32)}.json`, "w") && L.isWorldFile(worldFile, "w"));
   const built = L.buildStoreFile({ [KA]: { text: "a", junk: 1 }, [KB]: { text: "b" } }, new Set([KA]));
-  check("осмотр: в файл мира идут только ключи мира", Object.keys(built.zones).join() === KA && !("junk" in built.zones[KA]));
+  check("осмотр: в файл мира идут только заданные ключи", Object.keys(built.zones).join() === KA && !("junk" in built.zones[KA]));
 
   // Перевод зон 1.3.0
   const { findLegacy } = await import(pathToFileURL(join(root, "inspect/scripts/migrate.mjs")).href);

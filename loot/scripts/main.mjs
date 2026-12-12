@@ -10,9 +10,9 @@
 
 import {
   MODULE_ID, FLAG, newKey, isKey, normalizeRecord, visibleItems, coinsLeft, isVisible,
-  applyRoll, rollBroken, publicState, bodyMode, splitCoins, squaresBetween, itemForActor, rarityOf, resetRecord, bodyTab
+  applyRoll, rollBroken, publicState, bodyMode, splitCoins, squaresBetween, itemForActor, rarityOf, resetRecord
 } from "./logic.mjs";
-import { loadStore, getRecord, mutate } from "./store.mjs";
+import { loadStore, getRecord, mutate, tabOfKey } from "./store.mjs";
 import { openPanel, closePanel, panelToken, panelNotice, coinImg } from "./panel.mjs";
 import { openLootManager, refreshManager } from "./manager.mjs";
 import { openScatter } from "./scatter.mjs";
@@ -88,7 +88,7 @@ function near(bodyTd, tokenTd) {
 
 function bodyAt(point) {
   const hits = canvas.tokens.placeables.filter((t) =>
-    t.visible && t.bounds.contains(point.x, point.y) && lootFlag(t.document) && isLootable(t.document) && isDead(t.document));
+    lootFlag(t.document) && t.visible && t.bounds.contains(point.x, point.y) && isLootable(t.document) && isDead(t.document));
   hits.sort((a, b) => (a.w * a.h - b.w * b.h) || ((b.document.sort ?? 0) - (a.document.sort ?? 0)));
   for (const t of hits) {
     const me = pickToken(point);
@@ -109,6 +109,7 @@ function eligible(ev) {
 }
 
 function setHover(hit) {
+  if (!hit && !st.hover) return;
   const view = canvas.app?.view;
   const cls = !hit ? null : hit.far ? CURSORS[1] : hit.mode === "skin" ? CURSORS[2] : CURSORS[0];
   if (view) for (const c of CURSORS) view.classList.toggle(c, c === cls);
@@ -160,7 +161,7 @@ function onUp(ev) {
 
 function attach() {
   const view = canvas.app?.view;
-  if (!view || view._burnLoot) return;
+  if (!view || view._burnLoot || game.user.isGM) return;
   view._burnLoot = true;
   view.addEventListener("pointermove", onMove);
   view.addEventListener("pointerdown", onDown);
@@ -173,7 +174,10 @@ function attach() {
 
 function send(type, data) {
   const gm = game.users.activeGM;
-  if (!gm) { ui.notifications.warn(L("NoGM")); return false; }
+  if (!gm) {
+    if (type !== "loot.close") ui.notifications.warn(L("NoGM"));
+    return false;
+  }
   game.socket.emit(SOCKET, { type, ...data }, { recipients: [gm.id] });
   return true;
 }
@@ -251,7 +255,7 @@ function buildView(td, rec, actor, tokenId) {
   };
 }
 
-function pushViews(td, rec, extra = {}) {
+export function pushViews(td, rec, extra = {}) {
   for (const [userId, tokenId] of viewers.get(td.uuid) ?? []) {
     const user = game.users.get(userId);
     const actor = td.parent.tokens.get(tokenId)?.actor;
@@ -269,9 +273,10 @@ const contestDeps = {
   report: async (td, actor, res) => { if (game.settings.get(MODULE_ID, "lootChat")) await report(td, actor, res); },
   changed: async (td, rec = null) => {
     const key = lootFlag(td)?.key;
-    const r = rec ?? getRecord(key);
+    // Пока шла выдача, запись могла уйти вперёд: берём нынешнюю, а не свою.
+    const r = getRecord(key) ?? rec;
     if (!r || !td.parent?.tokens.has(td.id)) return;
-    if (rec) await syncFlag(td, key, rec);
+    if (rec) await syncFlag(td, key, r);
     pushViews(td, r);
     refreshManager();
   }
@@ -296,14 +301,26 @@ function authorize(msg, senderId) {
 
 const note = (user, key) => game.socket.emit(SOCKET, { type: "loot.note", key }, { recipients: [user.id] });
 
-/** Записать публичную часть; ключ и «кто уже искал» сохраняются. */
-export async function syncFlag(td, key, rec, more = {}) {
+/**
+ * isUndo — единственный способ не попасть в историю Ctrl+Z: без него ГМ отменял
+ * обыск игрока вместо своего последнего действия.
+ */
+export const QUIET = Object.freeze({ isUndo: true });
+
+/** Чего не хватает флагу токена: публичная часть записи. null — всё на месте. */
+export function flagChanges(td, key, rec, more = {}) {
   const want = publicState(key, rec);
   const cur = lootFlag(td) ?? {};
   const upd = {};
   for (const [k, v] of Object.entries(want)) if (cur[k] !== v) upd[`flags.${MODULE_ID}.${FLAG}.${k}`] = v;
   Object.assign(upd, more);
-  if (Object.keys(upd).length) await td.update(upd);
+  return Object.keys(upd).length ? upd : null;
+}
+
+/** Записать публичную часть; ключ и «кто уже искал» сохраняются. */
+export async function syncFlag(td, key, rec, more = {}) {
+  const upd = flagChanges(td, key, rec, more);
+  if (upd) await td.update(upd, { ...QUIET });
 }
 
 async function onOpen(msg, senderId) {
@@ -411,6 +428,14 @@ async function giveCoins(taker, shares, den, done = { paid: 0 }) {
   }
 }
 
+/** Выдача по одной: два дележа монет разом прочли бы у героя одну и ту же сумму. */
+let giving = Promise.resolve();
+function give(fn) {
+  const p = giving.then(fn);
+  giving = p.catch(() => {});
+  return p;
+}
+
 /**
  * Отдать взятое — уже после записи файла, где оно помечено взятым.
  * Раньше выдача шла до записи, и сбой записи оставлял вещь и у героя, и на теле.
@@ -419,8 +444,10 @@ async function giveCoins(taker, shares, den, done = { paid: 0 }) {
 async function deliver(td, key, actor, res) {
   const given = new Set(), done = { paid: 0 };
   try {
-    if (res.items.length) await giveItems(actor, res.items, given);
-    if (res.coins) await giveCoins(actor, res.shares, res.rec.coins.den, done);
+    await give(async () => {
+      if (res.items.length) await giveItems(actor, res.items, given);
+      if (res.coins) await giveCoins(actor, res.shares, res.rec.coins.den, done);
+    });
   } catch (err) {
     const back = new Set(res.items.filter((it) => !given.has(it.id)).map((it) => it.id));
     const coins = res.coins - done.paid;
@@ -455,7 +482,8 @@ async function onTake(msg, senderId) {
   viewers.get(td.uuid).set(user.id, tokenDoc.id);
   // Под очередью записи: метим взятым и отдаём. Ошибка выдачи отменяет запись.
   const wanted = [];
-  const res = await mutate(async (all) => {
+  const res = await mutate((all) => {
+    wanted.length = 0;
     let rec = all[flag.key] ? normalizeRecord(all[flag.key]) : null;
     if (!rec) return null;
     if (!rec.equip.rolled) all[flag.key] = rec = rollBroken(rec).rec;
@@ -481,9 +509,7 @@ async function onTake(msg, senderId) {
   if (res.gone) { pushViews(td, res.rec); return note(user, "Gone"); }
   if (res.nothing) return pushViews(td, res.rec);
   await deliver(td, flag.key, actor, res);
-  await syncFlag(td, flag.key, res.rec);
-  pushViews(td, res.rec);
-  refreshManager();
+  await contestDeps.changed(td, res.rec);
   if (game.settings.get(MODULE_ID, "lootChat")) await report(td, actor, res);
 }
 
@@ -518,6 +544,7 @@ const GM_HANDLERS = { "loot.open": onOpen, "loot.roll": onRoll, "loot.take": onT
 
 /** senderId подставляет сервер, подделать его клиент не может. */
 function onSocket(msg, senderId) {
+  if (!game.ready) return; // пришедшее во время загрузки ядро повторит
   if (!msg?.type?.startsWith?.("loot.")) return;
   if (GM_HANDLERS[msg.type]) {
     if (game.users.activeGM?.id !== game.user.id) return;
@@ -587,11 +614,13 @@ Hooks.once("init", () => {
   game.settings.register(MODULE_ID, "lootTables", { scope: "world", config: false, type: Object, default: {} });
 });
 
+// До ready: иначе пакеты, пришедшие во время загрузки, пропали бы.
+Hooks.once("setup", () => game.socket.on(SOCKET, onSocket));
+
 Hooks.once("ready", () => {
-  game.socket.on(SOCKET, onSocket);
   // У ГМа карточка открывает окно тел, у игрока — выбор вида своего окна.
   (game.burnCinema ??= {}).openLoot = (token) => (game.user.isGM ? openLootManager(token) : openLooks());
-  game.burnCinema.loot = { apiVersion: 1, isLootable, isDead, bodyAt, openManager: openLootManager, openScatter, openLooks, _debug: { st, viewers } };
+  game.burnCinema.loot = { apiVersion: 1, isLootable, isDead, bodyAt, openManager: openLootManager, openScatter, openLooks };
   if (canvas?.ready) attach();
   if (!game.user.isGM) askLook();
   if (game.user.isGM) loadStore().then(drawAllBadges).catch((e) => {
@@ -602,11 +631,11 @@ Hooks.once("ready", () => {
 
 // Окно браузера сжали — свои окна не должны уехать за край.
 window.addEventListener("resize", () => {
-  for (const el of document.querySelectorAll(".burn-loot-panel, #burn-loot-asks")) moveTo(el, el.offsetLeft, el.offsetTop);
+  for (const el of document.querySelectorAll(".burn-loot-panel:not(.bll-demo), #burn-loot-asks")) moveTo(el, el.offsetLeft, el.offsetTop);
 });
 
-Hooks.on("canvasReady", () => { attach(); st.hover = null; st.gfx = null; });
-Hooks.on("canvasTearDown", () => { setHover(null); closePanel(); closeAllAsks(); });
+Hooks.on("canvasReady", attach);
+Hooks.on("canvasTearDown", () => { setHover(null); st.gfx = null; closePanel(); closeAllAsks(); });
 Hooks.on("userConnected", (user, on) => {
   if (on) return;
   for (const m of viewers.values()) m.delete(user.id);
@@ -618,23 +647,49 @@ for (const h of ["updateToken", "deleteToken"]) Hooks.on(h, (td) => {
   if (h === "deleteToken") { if (panelToken() === td.uuid) closePanel(); viewers.delete(td.uuid); dropBody(td.uuid); }
 });
 
-/** Копия токена несёт чужой ключ: у копии своя добыча, нетронутая запись-двойник. */
-Hooks.on("createToken", async (td) => {
+/**
+ * Копии токенов несут чужой ключ: у копии своя добыча, нетронутая запись-двойник.
+ * Одна запись файла на все копии сразу.
+ */
+async function rekey(scene, tds) {
   if (game.users.activeGM?.id !== game.user.id) return;
-  const key = lootFlag(td)?.key;
-  if (!isKey(key)) return;
-  const twin = game.scenes.some((s) => s.tokens.some((t) => t.uuid !== td.uuid && lootFlag(t)?.key === key));
-  if (!twin) return;
+  const ids = new Set(tds.map((t) => t.id));
+  const taken = new Set();
+  for (const s of game.scenes) for (const t of s.tokens) {
+    const k = lootFlag(t)?.key;
+    if (k && !(s === scene && ids.has(t.id))) taken.add(k);
+  }
+  const twins = [];
+  for (const td of tds) {
+    const key = lootFlag(td)?.key;
+    if (!isKey(key)) continue;
+    if (taken.has(key)) twins.push({ td, key, fresh: newKey() });
+    taken.add(key);
+  }
+  if (!twins.length) return;
   try {
-    const fresh = newKey();
-    const rec = await mutate((all) => (all[key] ? (all[fresh] = resetRecord(all[key])) : null), [fresh]);
-    const del = foundry.data.operators.ForcedDeletion.create();
-    if (rec) await td.update({ [`flags.${MODULE_ID}.${FLAG}`]: foundry.data.operators.ForcedReplacement.create(publicState(fresh, rec)) });
-    else await td.update({ [`flags.${MODULE_ID}.${FLAG}`]: del });
+    const recs = await mutate((all) => twins.map(({ key, fresh }) => (all[key] ? (all[fresh] = resetRecord(all[key])) : null)), twins.map((t) => t.fresh));
+    const { ForcedDeletion, ForcedReplacement } = foundry.data.operators;
+    const upd = twins.map(({ td, fresh }, i) => ({
+      _id: td.id, [`flags.${MODULE_ID}.${FLAG}`]: recs[i] ? ForcedReplacement.create(publicState(fresh, recs[i])) : ForcedDeletion.create()
+    })).filter((u) => scene.tokens.has(u._id));
+    if (upd.length) await scene.updateEmbeddedDocuments("Token", upd, { ...QUIET });
   } catch (e) {
     console.error(`${MODULE_ID} | добыча: копия токена`, e);
   }
+}
+
+/** Вырезали и вставили на другую сцену — это то же тело, а не копия. */
+Hooks.on("pasteToken", (objects, data, { cut: moved } = {}) => {
+  if (!moved || objects[0]?.document.parent === canvas.scene) return;
+  for (const d of data) if (isKey(d.flags?.[MODULE_ID]?.[FLAG]?.key)) foundry.utils.setProperty(d, `flags.${MODULE_ID}.lootMoved`, true);
 });
+Hooks.on("createToken", (td) => {
+  if (!td.flags?.[MODULE_ID]?.lootMoved) return void rekey(td.parent, [td]);
+  if (game.users.activeGM?.id === game.user.id) td.update({ [`flags.${MODULE_ID}.lootMoved`]: foundry.data.operators.ForcedDeletion.create() }, { ...QUIET });
+});
+// Копия сцены приходит одним документом, createToken для её токенов не зовётся.
+Hooks.on("createScene", (scene) => void rekey(scene, scene.tokens.contents));
 
 Hooks.on("drawToken", (token) => drawBadge(token));
 Hooks.on("refreshToken", (token, flags) => { if (flags.refreshSize) drawBadge(token); });
@@ -649,7 +704,7 @@ Hooks.on("renderTokenHUD", (app, element) => {
   btn.className = "control-icon burn-loot-hud";
   btn.dataset.tooltip = L("HudTip");
   btn.innerHTML = '<i class="fa-solid fa-sack"></i>';
-  btn.classList.toggle("active", bodyTab(getRecord(lootFlag(td)?.key)) === "has");
+  btn.classList.toggle("active", tabOfKey(lootFlag(td)?.key) === "has");
   btn.addEventListener("click", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();

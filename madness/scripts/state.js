@@ -16,6 +16,18 @@ import {
 
 const clone = (v) => foundry.utils.deepClone(v);
 
+/**
+ * Записи строго по одной, и читаем уже в очереди. Настройка пишется целиком:
+ * два быстрых щелчка по разным карточкам читали одно и то же старое состояние,
+ * и второй стирал первый.
+ */
+let queue = Promise.resolve();
+function queued(fn) {
+  const p = queue.then(fn);
+  queue = p.catch(() => {});
+  return p;
+}
+
 /* --------------------------------- Колода -------------------------------- */
 
 /** Все видения (копия — безопасно мутировать). */
@@ -28,16 +40,16 @@ export function getVision(id) {
 }
 
 /** Добавить или заменить видение по id. */
-export async function saveVision(vision) {
+export const saveVision = (vision) => queued(async () => {
   const deck = getDeck();
   const i = deck.findIndex((v) => v.id === vision.id);
   if (i >= 0) deck[i] = vision; else deck.push(vision);
   await game.settings.set(MODULE_ID, SETTING_DECK, deck);
   return vision;
-}
+});
 
 /** Удалить видение из колоды и из наборов всех целей. */
-export async function deleteVision(id) {
+export const deleteVision = (id) => queued(async () => {
   await game.settings.set(MODULE_ID, SETTING_DECK, getDeck().filter((v) => v.id !== id));
   const all = getAllTargets();
   let dirty = false;
@@ -49,7 +61,7 @@ export async function deleteVision(id) {
     }
   }
   if (dirty) await game.settings.set(MODULE_ID, SETTING_TARGETS, all);
-}
+});
 
 /* --------------------------------- Цели ---------------------------------- */
 
@@ -65,11 +77,13 @@ export function getTarget(userId) {
 
 /**
  * Обновить состояние цели. Массивы (held, ambient) в patch заменяются
- * целиком, вложенные объекты (music) сливаются.
+ * целиком, вложенные объекты (music) сливаются. patch — объект или функция
+ * от нынешнего состояния: набор «держать» считается уже в очереди записи.
  */
-export async function updateTarget(userId, patch) {
+export const updateTarget = (userId, change) => queued(async () => {
   const all = getAllTargets();
   const cur = foundry.utils.mergeObject(defaultTarget(), all[userId] ?? {}, { inplace: false });
+  const patch = typeof change === "function" ? change(clone(cur)) : change;
   const next = foundry.utils.mergeObject(cur, patch, { inplace: false });
   for (const k of ["held", "ambient"]) if (Array.isArray(patch[k])) next[k] = [...patch[k]];
   // Трек заменяем целиком: слияние оставило бы поля прошлого трека
@@ -78,7 +92,19 @@ export async function updateTarget(userId, patch) {
   all[userId] = next;
   await game.settings.set(MODULE_ID, SETTING_TARGETS, all);
   return next;
-}
+});
+
+/** Снять всё у всех: фон 0, ничего не держится, своя музыка выключена. */
+export const stopAllTargets = () => queued(async () => {
+  const all = getAllTargets();
+  for (const [id, t] of Object.entries(all)) {
+    if (!game.users.has(id)) { delete all[id]; continue; } // игрока удалили
+    t.intensity = 0;
+    t.held = [];
+    if (t.music) t.music.enabled = false;
+  }
+  await game.settings.set(MODULE_ID, SETTING_TARGETS, all);
+});
 
 /** Цель «что-то видит»: фон, удержание или своя музыка. */
 export function isTargetActive(t) {
@@ -107,18 +133,16 @@ export function getPresets() {
   return clone(game.settings.get(MODULE_ID, SETTING_PRESETS) ?? []);
 }
 
-export async function addPreset(name, src) {
+export const addPreset = (name, src) => queued(async () => {
   const list = getPresets();
   if (!list.some((p) => p.src === src)) {
     list.push({ id: foundry.utils.randomID(), name: name || src, src });
     await game.settings.set(MODULE_ID, SETTING_PRESETS, list);
   }
-  return list;
-}
+});
 
-export async function removePreset(id) {
-  await game.settings.set(MODULE_ID, SETTING_PRESETS, getPresets().filter((p) => p.id !== id));
-}
+export const removePreset = (id) => queued(() =>
+  game.settings.set(MODULE_ID, SETTING_PRESETS, getPresets().filter((p) => p.id !== id)));
 
 /* ------------------------ Библиотека музыки безумия ---------------------- */
 
@@ -126,16 +150,14 @@ export function getMusicPresets() {
   return clone(game.settings.get(MODULE_ID, SETTING_MUSIC_PRESETS) ?? []);
 }
 
-export async function addMusicPreset(name, track) {
+export const addMusicPreset = (name, track) => queued(async () => {
   const list = getMusicPresets();
   const key = (t) => `${t?.streamUrl ?? ""}|${t?.videoId ?? ""}`;
   if (!list.some((p) => key(p.track) === key(track))) {
     list.push({ id: foundry.utils.randomID(), name: name || "track", track });
     await game.settings.set(MODULE_ID, SETTING_MUSIC_PRESETS, list);
   }
-  return list;
-}
+});
 
-export async function removeMusicPreset(id) {
-  await game.settings.set(MODULE_ID, SETTING_MUSIC_PRESETS, getMusicPresets().filter((p) => p.id !== id));
-}
+export const removeMusicPreset = (id) => queued(() =>
+  game.settings.set(MODULE_ID, SETTING_MUSIC_PRESETS, getMusicPresets().filter((p) => p.id !== id)));

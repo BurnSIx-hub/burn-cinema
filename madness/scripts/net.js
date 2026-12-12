@@ -6,6 +6,7 @@
  * Постоянное состояние (колода, удержание, сила фона, музыка, стоп) живёт
  * в настройках и флаге User — сокет нужен только для мгновенного:
  *   ГМ   -> цель : "flash"   payload = { visionId, ms } — вспышка видения
+ *   ГМ   -> цель : "clear"   оборвать идущие вспышки (userId null — у всех)
  *   ГМ   -> все  : "ping"    «пришлите статус» (ГМ открыл панель)
  *   цель -> ГМ   : "status"  телеметрия для индикатора в панели
  *
@@ -37,12 +38,13 @@ export function dispatch(action, userId, payload = {}) {
 }
 
 /** Команды, которые вправе слать только ГМ. Остальное (status) — только о себе. */
-const GM_ONLY = new Set(["flash", "ping"]);
+const GM_ONLY = new Set(["flash", "clear", "ping"]);
 
-Hooks.once("ready", () => {
+// До ready: пакеты, пришедшие во время загрузки, ядро повторит — слушатель должен уже стоять.
+Hooks.once("setup", () => {
   // Отправителя называет сервер (второй аргумент), полю from из пакета не верим.
   game.socket.on(SOCKET, (msg, senderId) => {
-    if (!msg || msg.scope !== SCOPE) return;
+    if (!game.ready || msg?.scope !== SCOPE) return;
     const sender = game.users.get(senderId);
     if (!sender) return;
     if (GM_ONLY.has(msg.action) ? !sender.isGM : (!sender.isGM && msg.userId !== senderId)) return;

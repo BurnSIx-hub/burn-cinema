@@ -91,6 +91,7 @@
   "NPCCARDS.InspectHint": "Right-click to flip • click outside to close",
   "NPCCARDS.LoreEmpty": "The GM hasn't written anything yet",
   "NPCCARDS.DeleteCard": "Delete card",
+  "NPCCARDS.ConfirmDropDraft": "The Workshop still holds the unsaved card “{name}”. Discard it?",
   "NPCCARDS.ConfirmDelete": "Delete “{name}” from the card base? Players will lose it too.",
   "NPCCARDS.DeleteTemplate": "Delete frame",
   "NPCCARDS.ConfirmDeleteTemplate": "Delete this frame? Cards using it stay and get the first built-in frame.",

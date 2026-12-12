@@ -16,7 +16,7 @@ import { getDeck, getTarget, isStopped, setStop } from "./state.js";
 import { emit } from "./net.js";
 import { OV, LOOKED, keyOf, lookForDoc, lookSig } from "./wrap.js";
 import { syncNameViews } from "./names.js";
-import { startMadnessMusic, stopMadnessMusic, isMadnessMusicOn, onMadnessMusicChange } from "./music.js";
+import { startMadnessMusic, stopMadnessMusic, isMadnessMusicOn, isMadnessMusicFailed, onMadnessMusicChange } from "./music.js";
 
 /* ------------------------------ Текстуры --------------------------------- */
 
@@ -40,6 +40,8 @@ async function loadTex(src) {
 
 /* -------------------------------------------------------------------------- */
 
+const hush = (p) => void Promise.resolve(p).then((s) => s?.stop?.()).catch(() => {});
+
 class VisionEngine {
   #flashing = new Map();   // visionId -> timeout
   #ambientTimer = null;
@@ -48,9 +50,10 @@ class VisionEngine {
   #seq = 0;                // защита от гонки асинхронных перерисовок
   #shown = [];             // id видений, показанных прямо сейчас
   #filter = null;          // ColorMatrixFilter на canvas.stage
-  #loops = new Map();      // visionId -> Promise<Sound> (удерживаемый звук)
+  #loops = new Map();      // visionId -> {key, p: Promise<Sound>} (удерживаемый звук)
+  #shots = new Map();      // visionId -> Promise<Sound> (звук-вспышка, ещё звучит)
   #lastReport = "";
-  #problems = [];         // почему видение не применилось у этой цели
+  #problems = [];          // почему видение не применилось у этой цели
   #warned = new Set();     // о чём уже предупредили в консоли
 
   /** Игрок нажал стоп (флаг на User или ещё не дошедший до сервера). */
@@ -66,23 +69,41 @@ class VisionEngine {
       this.#setAmbient(0);
     } else {
       this.#setAmbient(t.intensity | 0);
+      // Картинки фона — заранее: вспышка короче загрузки, и первую игрок не видел бы.
+      if (t.intensity) for (const v of getDeck()) {
+        if (v.img && t.ambient.includes(v.id) && appliesToScene(v, canvas.scene?.id)) loadTex(v.img);
+      }
     }
     this.#syncMusic(t);
     return this.#render();
   }
 
   /** Вспышка видения на ms миллисекунд (команда ГМ или фон). */
-  flash(visionId, ms) {
-    if (this.stopped || !canvas.ready) return;
-    const v = getDeck().find((x) => x.id === visionId);
-    if (!v || !appliesToScene(v, canvas.scene?.id)) return;
-    if (getTarget(game.user.id).held.includes(visionId)) return; // и так показано
+  async flash(visionId, ms) {
+    const ask = () => {
+      if (this.stopped || !canvas.ready) return null;
+      const v = getDeck().find((x) => x.id === visionId);
+      if (!v || !appliesToScene(v, canvas.scene?.id)) return null;
+      return getTarget(game.user.id).held.includes(visionId) ? null : v; // держится — и так показано
+    };
+    let v = ask();
+    if (!v) return;
+    if (v.kind === "appearance" && v.img && !texAlive(TEX_CACHE.get(v.img))) {
+      await loadTex(v.img); // время вспышки идёт с показа, а не с начала загрузки
+      if (!(v = ask())) return;
+    }
     clearTimeout(this.#flashing.get(visionId));
     this.#flashing.set(visionId, setTimeout(() => {
       this.#flashing.delete(visionId);
       this.#render();
     }, Math.max(100, ms | 0)));
-    if (v.kind === "sound") this.#playSound(v, false);
+    if (v.kind === "sound") this.#playShot(v);
+    this.#render();
+  }
+
+  /** ГМ снял всё: идущие вспышки обрываем, не дожидаясь их конца. */
+  clearFlashes() {
+    this.#clearFlashes();
     this.#render();
   }
 
@@ -116,6 +137,7 @@ class VisionEngine {
       stopped: this.stopped,
       sceneId: canvas.scene?.id ?? null,
       music: isMadnessMusicOn(),
+      musicFailed: isMadnessMusicFailed(),
       problems: this.#problems
     };
     const json = JSON.stringify(payload);
@@ -160,6 +182,8 @@ class VisionEngine {
   #clearFlashes() {
     for (const t of this.#flashing.values()) clearTimeout(t);
     this.#flashing.clear();
+    for (const p of this.#shots.values()) hush(p);
+    this.#shots.clear();
   }
 
   /* ----------------------------- Рендер ----------------------------------- */
@@ -248,7 +272,12 @@ class VisionEngine {
     }
 
     if (ready) this.#applyLooks();
-    syncNameViews(); // имя и картинка облика в трекере и чате
+    // Имя и картинка облика в трекере и чате.
+    const looks = visions.filter((v) => v.kind === "appearance");
+    syncNameViews(
+      JSON.stringify(looks.filter((v) => heldIds.has(v.id)).map((v) => [v.id, v.label, v.img, v.tokens, v.actors])),
+      looks.some((v) => !heldIds.has(v.id))
+    );
     this.#applyTint(tint);
     this.#syncLoops(deck, loops);
     const failed = new Set(this.#problems.map((p) => p.id));
@@ -269,15 +298,18 @@ class VisionEngine {
       if (lookForDoc(tok.document)) docs.add(tok.document);
     }
     for (const doc of docs) {
+      // Токен удалён — забываем его.
+      if (doc.parent?.tokens?.get(doc.id) !== doc) { LOOKED.delete(doc); continue; }
       const want = lookSig(lookForDoc(doc));
       if (want === (LOOKED.get(doc) ?? "")) continue;
-      // Токен удалён — забываем его.
-      if (!doc.parent?.tokens?.has(doc.id)) { LOOKED.delete(doc); continue; }
       try {
-        doc.reset();
+        // stopAnimation сам сбрасывает документ и кладёт новый вид в данные анимации
+        // токена. После простого reset() их прежняя копия возвращала настоящий вид
+        // при первом же шаге или изменении хитов.
+        const tok = doc.rendered && !doc.object.destroyed ? doc.object : null;
+        if (tok) tok.stopAnimation(); else doc.reset();
         if (!want) LOOKED.delete(doc);
-        const tok = doc.object;
-        if (tok && !tok.destroyed) tok.renderFlags.set({ redraw: true });
+        tok?.renderFlags.set({ redraw: true });
       } catch (err) {
         console.warn(`burn-cinema | безумие: не удалось перерисовать токен ${doc.name}`, err);
       }
@@ -349,17 +381,30 @@ class VisionEngine {
     }
   }
 
-  /** Удерживаемые звуки звучат по кругу, пока видение держится. */
+  /** Звук-вспышка: играет один раз до конца, но стоп и «снять всё» его обрывают. */
+  #playShot(v) {
+    // До первого щелчка на странице звук ждал бы и прозвучал со всеми накопленными разом.
+    if (game.audio.locked) return;
+    hush(this.#shots.get(v.id));
+    const p = this.#playSound(v, false);
+    if (!p) return;
+    this.#shots.set(v.id, p);
+    const done = () => { if (this.#shots.get(v.id) === p) this.#shots.delete(v.id); };
+    Promise.resolve(p).then((s) => (s ? s.addEventListener("end", done, { once: true }) : done())).catch(done);
+  }
+
+  /** Удерживаемые звуки звучат по кругу, пока видение держится. Сменили файл или громкость — заново. */
   #syncLoops(deck, wanted) {
-    for (const [id, p] of this.#loops) {
-      if (wanted.has(id)) continue;
+    const keyFor = (id) => { const s = deck.get(id)?.sound; return `${s?.src}|${s?.volume ?? 0.8}`; };
+    for (const [id, { key, p }] of this.#loops) {
+      if (wanted.has(id) && key === keyFor(id)) continue;
       this.#loops.delete(id);
-      Promise.resolve(p).then((s) => s?.stop?.()).catch(() => {});
+      hush(p);
     }
     for (const id of wanted) {
       if (this.#loops.has(id)) continue;
       const p = this.#playSound(deck.get(id), true);
-      if (p) this.#loops.set(id, p);
+      if (p) this.#loops.set(id, { key: keyFor(id), p });
     }
   }
 

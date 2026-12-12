@@ -67,6 +67,10 @@ onAction("flash", (msg) => {
   engine.flash(msg.payload?.visionId, msg.payload?.ms);
 });
 
+onAction("clear", (msg) => {
+  if (!msg.userId || msg.userId === game.user.id) engine.clearFlashes();
+});
+
 onAction("ping", () => engine.report(true));
 
 /* ------------------------------ Телеметрия -------------------------------- */
@@ -83,13 +87,21 @@ Hooks.on("burncinemaMadnessStatus", cacheStatus);
 /* --------------------------------- Стоп ----------------------------------- */
 
 Hooks.on("updateUser", (user, changes) => {
-  if (!changes.flags?.[MODULE_ID]) return;
+  const f = changes.flags?.[MODULE_ID];
+  if (!f || !(FLAG_STOP in f || `-=${FLAG_STOP}` in f)) return; // в том же разделе живут и заявки кастинга
   if (user.isSelf) engine.onStopFlagChanged();
   if (!game.user.isGM) return;
   const stopped = !!user.getFlag(MODULE_ID, FLAG_STOP);
   if (stopped && !user.isSelf) {
     ui.notifications.warn(game.i18n.format("burncinema.Madness.StopNotify", { name: user.name }));
   }
+  MadnessPanel.refresh();
+});
+
+// Вышедший уже ничего не видит: его последний отчёт забываем.
+Hooks.on("userConnected", (user, on) => {
+  if (!game.user.isGM) return;
+  if (!on) statusCache.delete(user.id);
   MadnessPanel.refresh();
 });
 

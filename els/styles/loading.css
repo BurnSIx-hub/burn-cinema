@@ -1,28 +1,6 @@
 /* ============================================================
-   Epic Loading Screens v2.3.0 — Foundry VTT v13/v14
+   🔥 Cinema · загрузочные экраны
    ============================================================ */
-
-/* ── Шрифт Alegreya ──────────────────────────────────────── */
-@font-face {
-  font-family: 'Alegreya';
-  src: url('../fonts/Alegreya-Regular.ttf') format('truetype');
-  font-weight: 400; font-style: normal; font-display: swap;
-}
-@font-face {
-  font-family: 'Alegreya';
-  src: url('../fonts/Alegreya-Italic.ttf') format('truetype');
-  font-weight: 400; font-style: italic; font-display: swap;
-}
-@font-face {
-  font-family: 'Alegreya';
-  src: url('../fonts/Alegreya-Bold.ttf') format('truetype');
-  font-weight: 700; font-style: normal; font-display: swap;
-}
-@font-face {
-  font-family: 'Alegreya';
-  src: url('../fonts/Alegreya-BoldItalic.ttf') format('truetype');
-  font-weight: 700; font-style: italic; font-display: swap;
-}
 
 /* ── Оверлей ─────────────────────────────────────────────── */
 #els-loading-overlay {
@@ -32,11 +10,15 @@
   background: #000;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.5s ease;
+  /* Между сценами экран не просто прозрачен, а убран: браузер его не рисует. */
+  visibility: hidden;
+  transition: opacity 0.5s ease, visibility 0s linear 0.5s;
 }
 #els-loading-overlay.els-visible {
   opacity: 1;
+  visibility: visible;
   pointer-events: all;
+  transition: opacity 0.5s ease;
 }
 
 /* ── Фоновое изображение (основной слой) ─────────────────── */
@@ -49,7 +31,6 @@
   opacity: 0;
   transition: opacity var(--els-fade, 800ms) ease;
   image-rendering: high-quality;
-  will-change: opacity;
 }
 #els-bg.els-bg-visible { opacity: 1; }
 
@@ -75,7 +56,6 @@
   background-repeat: no-repeat;
   opacity: 0;
   image-rendering: high-quality;
-  will-change: opacity;
   z-index: 1;
 }
 #els-bg-next::after {
@@ -117,8 +97,8 @@
   border: 2px solid rgba(255,255,255,0.15);
   border-top-color: rgba(255,255,255,0.80);
   border-radius: 50%;
-  animation: els-spin 1.0s linear infinite;
 }
+#els-loading-overlay.els-visible .els-spinner-ring { animation: els-spin 1.0s linear infinite; }
 @keyframes els-spin { to { transform: rotate(360deg); } }
 
 .els-spinner-label {

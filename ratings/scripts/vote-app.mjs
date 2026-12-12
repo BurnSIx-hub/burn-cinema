@@ -1,13 +1,13 @@
 /** Player-facing rating dialog (ApplicationV2). One chapter, N criteria × 10 stars. */
 
-import { MODULE_ID, getChapter, i18n, MAX_SCORE, mean, fmtScore, getMyVote, setMyVote } from "./store.mjs";
+import { getChapter, i18n, MAX_SCORE, mean, fmtScore, getMyVote, setMyVote } from "./store.mjs";
 import { sendVote } from "./socket.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
 export class VoteApp extends HandlebarsApplicationMixin(ApplicationV2) {
   static DEFAULT_OPTIONS = {
-    id: "session-ratings-vote",
+    id: "session-ratings-vote-{id}", // свой у каждого: пока старое окно гаснет, новое уже открывается
     tag: "form",
     classes: ["session-ratings", "session-ratings-vote"],
     window: {
@@ -40,33 +40,24 @@ export class VoteApp extends HandlebarsApplicationMixin(ApplicationV2) {
   static current = null;
 
   static open(chapterId) {
-    const ch = getChapter(chapterId);
-    if (!ch) return;
-    if (VoteApp.current && !VoteApp.current.rendered) VoteApp.current = null;
-    if (VoteApp.current) {
-      if (VoteApp.current.chapterId === chapterId) {
-        VoteApp.current.bringToFront?.();
-        return VoteApp.current;
-      }
-      VoteApp.current.close();
-    }
-    const app = new VoteApp(chapterId);
-    VoteApp.current = app;
-    app.render(true);
-    return app;
+    if (!getChapter(chapterId)) return;
+    const old = VoteApp.current;
+    if (old?.chapterId === chapterId) return old.render({ force: true });
+    old?.close();
+    return (VoteApp.current = new VoteApp(chapterId)).render({ force: true });
   }
 
   async _prepareContext() {
     const ch = getChapter(this.chapterId);
     // Preload this player's previous vote (kept privately in this browser).
     const prev = getMyVote(this.chapterId) ?? {};
-    this.scores = { ...prev };
+    if (!this.rendered) this.scores = { ...prev }; // поставленные звёзды перерисовку переживают
     return {
       title: ch?.title ?? "",
       number: ch?.number ?? 0,
       poster: ch?.poster || "",
       description: ch?.description || "",
-      criteria: (ch?.criteria ?? []).map((label) => ({ label, value: prev[label] ?? 0 })),
+      criteria: (ch?.criteria ?? []).map((label) => ({ label })),
       max: MAX_SCORE,
       hasVoted: !!Object.keys(prev).length
     };
@@ -131,7 +122,10 @@ export class VoteApp extends HandlebarsApplicationMixin(ApplicationV2) {
       ui.notifications?.warn(i18n("Vote.Incomplete"));
       return; // keep the form open
     }
-    sendVote(this.chapterId, this.scores);
+    // Голос пишет ГМ: нет его или голосование уже закрыто — не благодарим, а говорим как есть.
+    if (ch?.status !== "open") return void ui.notifications?.warn(i18n("Notify.VoteClosed"));
+    if (!game.users.activeGM) return void ui.notifications?.warn(i18n("Notify.VoteNoGM"));
+    if (!(await sendVote(this.chapterId, this.scores))) return;
     await setMyVote(this.chapterId, { ...this.scores }); // private local mirror
     ui.notifications?.info(i18n("Vote.Thanks"));
     this.close();
@@ -147,6 +141,8 @@ export class VoteApp extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 }
 
-export function openVoteDialog(chapterId) {
-  return VoteApp.open(chapterId);
+export const openVoteDialog = (chapterId) => VoteApp.open(chapterId);
+
+export function closeVoteDialog(chapterId) {
+  if (VoteApp.current?.chapterId === chapterId) VoteApp.current.close();
 }

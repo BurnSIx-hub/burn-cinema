@@ -53,18 +53,26 @@ export function claimFaces(bodyUuid, itemId) {
 
 /**
  * Заявка «Хочу». Новый спор спрашивает остальных.
- * deps: {shown(it), changed(td, rec), give(actor, items), report(td, actor, res)}
+ * deps: {shown(it), changed(td, rec), deliver(td, key, actor, res), report(td, actor, res)}
  */
 export function claim(td, it, user, actor, deps) {
   const id = `${td.uuid}|${it.id}`;
   const old = contests.get(id);
-  if (old) return answer(id, user.id, true, actor);
+  if (old) {
+    // Вошёл в игру уже во время спора, его не спрашивали — заявка всё равно считается.
+    if (!old.done && !old.waiting.has(user.id) && !old.claims.has(user.id) && !old.declined.has(user.id)) {
+      old.claims.set(user.id, actor);
+      return old.deps.changed(td);
+    }
+    return answer(id, user.id, true, actor);
+  }
   const others = [...heroesOn(td.parent)].filter(([uid]) => uid !== user.id);
   const secs = Math.max(5, Number(game.settings.get(MODULE_ID, "lootContestTime")) || 20);
   const c = {
     id, td, itemId: it.id, deps, shown: deps.shown(it),
     claims: new Map([[user.id, actor]]),
     waiting: new Map(others),
+    declined: new Set(),
     timer: null
   };
   contests.set(id, c);
@@ -79,7 +87,7 @@ export function answer(id, userId, want, actor = null) {
   if (!c || !c.waiting.has(userId)) return;
   const hero = actor ?? c.waiting.get(userId);
   c.waiting.delete(userId);
-  if (want) c.claims.set(userId, hero);
+  if (want) c.claims.set(userId, hero); else c.declined.add(userId);
   emit({ type: "loot.askClose", id }, [userId]);
   c.deps.changed(c.td);
   if (!c.waiting.size) finish(id);

@@ -9,20 +9,16 @@
  * (сообщения различаются полем type, коллизий нет).
  */
 
-const { ApplicationV2 } = foundry.applications.api;
-
 const CARDS = [
   {
     id: "casting",
     title: "Casting Call",
-    sub: "Кастинг: раздача персонажей по сценам",
     icon: "fa-solid fa-masks-theater",
     run: () => game.burnCinema?.openCasting?.()
   },
   {
     id: "narrator",
     title: "Narrator",
-    sub: "Текст нарратора на весь экран",
     icon: "fa-solid fa-scroll",
     gmOnly: true,
     run: () => game.burnCinema?.openNarrator?.()
@@ -30,7 +26,6 @@ const CARDS = [
   {
     id: "screens",
     title: "Loading Screens",
-    sub: "Эпичные загрузочные экраны между сценами",
     icon: "fa-solid fa-photo-film",
     gmOnly: true,
     run: () => game.burnCinema?.openScreens?.()
@@ -38,21 +33,18 @@ const CARDS = [
   {
     id: "ratings",
     title: "Session Ratings",
-    sub: "IMDB кампании: оценки глав игроками",
     icon: "fa-solid fa-clapperboard",
     run: () => game.burnCinema?.openRatings?.()
   },
   {
     id: "npc",
     title: "NPC Cards",
-    sub: "Карточки NPC: показ и раздача игрокам",
     icon: "fa-solid fa-id-card",
     run: () => game.burnCinema?.openNpc?.()
   },
   {
     id: "madness",
     title: "Восприятие безумия",
-    sub: "Колода видений для игрока: облик, призраки, пропажи",
     icon: "fa-solid fa-brain",
     gmOnly: true,
     run: () => game.burnCinema?.openMadness?.()
@@ -60,7 +52,6 @@ const CARDS = [
   {
     id: "inspect",
     title: "Осмотр предметов",
-    sub: "Зоны на карте: лупа, подсветка и плашка с текстом",
     icon: "fa-solid fa-magnifying-glass",
     gmOnly: true,
     run: () => game.burnCinema?.openInspect?.()
@@ -68,56 +59,11 @@ const CARDS = [
   {
     id: "loot",
     title: "Добыча",
-    sub: "Обыск тел: что лежит на мобах и кто что нашёл",
     playerTitle: "Вид окна добычи",
-    playerSub: "Каким будет ваше окно обыска: кожа, камень или тень",
     icon: "fa-solid fa-sack",
     run: () => game.burnCinema?.openLoot?.()
   }
 ];
-
-class CinemaCatalog extends ApplicationV2 {
-  static #instance = null;
-
-  static DEFAULT_OPTIONS = {
-    id: "burn-cinema-catalog",
-    classes: ["burncat"],
-    window: { title: "🔥 Cinema", icon: "fa-solid fa-film" },
-    position: { width: 440, height: "auto" }
-  };
-
-  static open() {
-    this.#instance ??= new CinemaCatalog();
-    this.#instance.render({ force: true });
-  }
-
-  async _renderHTML() {
-    return CARDS.filter((c) => !c.gmOnly || game.user.isGM).map((c) => `
-      <button type="button" class="burncat-card" data-card="${c.id}">
-        <i class="burncat-icon ${c.icon}"></i>
-        <span class="burncat-text">
-          <span class="burncat-title">${(!game.user.isGM && c.playerTitle) || c.title}</span>
-          <span class="burncat-sub">${(!game.user.isGM && c.playerSub) || c.sub}</span>
-        </span>
-        <i class="burncat-go fa-solid fa-chevron-right"></i>
-      </button>`).join("");
-  }
-
-  _replaceHTML(result, content) {
-    content.innerHTML = `<div class="burncat-list">${result}</div>`;
-    content.querySelectorAll(".burncat-card").forEach((el) => {
-      el.addEventListener("click", () => {
-        const card = CARDS.find((c) => c.id === el.dataset.card);
-        try {
-          card?.run();
-        } catch (err) {
-          console.error("burn-cinema | карточка упала:", err);
-          ui.notifications.error(`Cinema: «${card?.title}» — ошибка (см. консоль)`);
-        }
-      });
-    });
-  }
-}
 
 /* ------------------------- Раздел в «Настройках» -------------------------- */
 
@@ -153,9 +99,7 @@ Hooks.once("setup", () => {
   }
 });
 
-// Каждая карточка — отдельная плитка в папке 🔥 Burn (плоский список).
-// Окно-картотека CinemaCatalog оставлено в коде на будущее, но напрямую
-// в папку кладём индивидуальные действия.
+// Каждая часть — отдельная плитка в папке 🔥 Burn (плоский список)
 Hooks.once("ready", () => {
   CARDS.forEach((c, i) => {
     Hooks.callAll("hubRegisterTile", {

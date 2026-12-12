@@ -133,7 +133,7 @@
 .bm-panel .bm-look { display: flex; gap: 10px; }
 .bm-panel .bm-preview { flex: 0 0 88px; height: 88px; border-radius: 8px; border: 1px dashed rgba(255,255,255,0.35); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; cursor: pointer; overflow: hidden; background: rgba(0,0,0,0.25); font-size: 11px; }
 .bm-panel .bm-preview:hover { border-color: var(--bm-warm); }
-.bm-panel .bm-preview img { width: 100%; height: 100%; object-fit: contain; border: none; }
+.bm-panel .bm-preview img, .bm-panel .bm-preview video { width: 100%; height: 100%; object-fit: contain; border: none; }
 .bm-panel .bm-preview i { font-size: 22px; opacity: 0.6; }
 .bm-panel .bm-look-r { flex: 1 1 auto; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .bm-panel .bm-presets { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }

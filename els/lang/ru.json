@@ -14,6 +14,7 @@
   "ELS.Save": "Сохранить",
   "ELS.NewSection": "Новая секция",
   "ELS.ParamsSaved": "[ELS] Параметры сохранены.",
+  "ELS.DropDraft": "В секции «{name}» есть несохранённый текст. Отбросить его?",
   "ELS.EditSection": "Редактирование секции",
   "ELS.SectionName": "Название секции",
   "ELS.SectionNamePlaceholder": "Лес, Подземелье, Город...",

@@ -27,7 +27,7 @@ const demo = () => ({
 class LootLooks extends ApplicationV2 {
   static DEFAULT_OPTIONS = {
     id: ID, classes: ["burn-loot-manager", "burn-loot-looks"],
-    window: { title: "🔥 Добыча", icon: "fa-solid fa-sack", resizable: true },
+    window: { title: "BURNLOOT.HudTip", icon: "fa-solid fa-sack", resizable: true },
     position: { width: 1120, height: "auto" }
   };
 

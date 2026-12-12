@@ -5,12 +5,12 @@
  */
 
 import {
-  MODULE_ID, getChapters, getChapter, createChapter, updateChapter,
+  getChapters, getChapter, createChapter, updateChapter,
   deleteChapter, setStatus, publicStats, decryptVotes, getMyVote,
   fmtScore, i18n, MAX_SCORE, esc
 } from "./store.mjs";
-import { getKeyString, setKeyString, hasKey } from "./crypto.mjs";
-import { broadcast } from "./socket.mjs";
+import { getKeyString, setKeyString } from "./crypto.mjs";
+import { callVote, endVote } from "./socket.mjs";
 import { VoteApp } from "./vote-app.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
@@ -39,19 +39,19 @@ export class ManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
   };
 
   static PARTS = {
-    body: { template: "modules/burn-cinema/ratings/templates/manager.hbs" }
+    body: { template: "modules/burn-cinema/ratings/templates/manager.hbs", scrollable: [".sr-list"] }
   };
 
   static instance = null;
 
   static open() {
     if (!ManagerApp.instance) ManagerApp.instance = new ManagerApp();
-    ManagerApp.instance.render(true);
+    ManagerApp.instance.render({ force: true });
     return ManagerApp.instance;
   }
 
   static refresh() {
-    if (ManagerApp.instance?.rendered) ManagerApp.instance.render(false);
+    if (ManagerApp.instance?.rendered) ManagerApp.instance.render();
   }
 
   async _prepareContext() {
@@ -69,9 +69,6 @@ export class ManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
           date: new Date(ch.createdAt).toLocaleDateString(),
           status: ch.status,
           isOpen: ch.status === "open",
-          isDraft: ch.status === "draft",
-          isClosed: ch.status === "closed",
-          statusLabel: i18n(`Status.${cap(ch.status)}`),
           overall: fmtScore(stats.overall),
           hasScore: stats.overall != null,
           count: stats.count ?? 0,
@@ -86,8 +83,7 @@ export class ManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
       isGM,
       chapters,
       empty: chapters.length === 0,
-      max: MAX_SCORE,
-      criteriaHint: (chapters[0]?.criteria ?? []).join(" · ")
+      max: MAX_SCORE
     };
   }
 
@@ -97,8 +93,6 @@ export class ManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const data = await promptChapter();
     if (!data) return;
     await createChapter(data);
-    broadcast({ t: "refresh" });
-    this.render(false);
   }
 
   static async #onEdit(event, target) {
@@ -107,9 +101,8 @@ export class ManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
     if (!ch) return;
     const data = await promptChapter(ch);
     if (!data) return;
+    data.title = data.title.trim() || i18n("Chapter.Untitled", { n: ch.number });
     await updateChapter(id, data);
-    broadcast({ t: "refresh" });
-    this.render(false);
   }
 
   static async #onDelete(event, target) {
@@ -122,32 +115,24 @@ export class ManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
     });
     if (!ok) return;
     await deleteChapter(id);
-    broadcast({ t: "refresh" });
-    this.render(false);
+    endVote(id);
   }
 
   static async #onOpenVote(event, target) {
     const id = target.closest("[data-chapter-id]")?.dataset.chapterId;
-    if (!id) return;
-    // Only one chapter open for voting at a time.
-    for (const ch of getChapters()) {
-      if (ch.status === "open" && ch.id !== id) await setStatus(ch.id, "closed");
-    }
-    await setStatus(id, "open");
-    broadcast({ t: "openVote", chapterId: id }); // players get the dialog
-    broadcast({ t: "refresh" });
-    ui.notifications?.info(i18n("Notify.VotingOpen"));
-    this.render(false);
+    await once(async () => {
+      if (!id || getChapter(id)?.status === "open") return;
+      // Only one chapter open for voting at a time: прежняя закрывается как обычно, с итогами.
+      for (const ch of getChapters()) if (ch.status === "open") await closeVoting(ch.id);
+      await setStatus(id, "open");
+      callVote(id); // players get the dialog
+      ui.notifications?.info(i18n("Notify.VotingOpen"));
+    });
   }
 
   static async #onCloseVote(event, target) {
     const id = target.closest("[data-chapter-id]")?.dataset.chapterId;
-    if (!id) return;
-    await setStatus(id, "closed");
-    broadcast({ t: "closeVote", chapterId: id });
-    broadcast({ t: "refresh" });
-    postResultsCard(getChapter(id));
-    this.render(false);
+    await once(() => closeVoting(id));
   }
 
   static #onVote(event, target) {
@@ -168,8 +153,19 @@ export class ManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 }
 
-function cap(s) {
-  return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+let busy = false;
+/** Двойной щелчок: кнопки «открыть» и «закрыть» меняются местами, второй попал бы в соседнюю. */
+async function once(fn) {
+  if (busy) return;
+  busy = true;
+  try { await fn(); } finally { setTimeout(() => { busy = false; }, 500); }
+}
+
+async function closeVoting(id) {
+  if (getChapter(id)?.status !== "open") return;
+  await setStatus(id, "closed");
+  endVote(id);
+  await postResultsCard(getChapter(id));
 }
 
 /* -------------------------------------------------------- create/edit form -- */
@@ -303,9 +299,12 @@ function manageKeyDialog() {
         callback: async (event, button) => {
           const val = button.form.elements.import.value.trim();
           if (!val) return;
-          await setKeyString(val);
-          ui.notifications?.info(i18n("Key.Imported"));
-          ManagerApp.refresh();
+          try {
+            await setKeyString(val);
+            ui.notifications?.info(i18n("Key.Imported"));
+          } catch {
+            ui.notifications?.error(i18n("Key.Bad"));
+          }
         }
       },
       { action: "close", label: i18n("Form.Close"), default: true }
@@ -329,5 +328,5 @@ function postResultsCard(chapter) {
       <div class="sr-card-votes">${i18n("Card.Votes", { n: stats.count })}</div>
       <ul class="sr-card-crit">${crit}</ul>
     </div>`;
-  ChatMessage.create({ content, speaker: { alias: i18n("App.Title") } });
+  return ChatMessage.create({ content, speaker: { alias: i18n("App.Title") } });
 }

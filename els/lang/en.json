@@ -14,6 +14,7 @@
   "ELS.Save": "Save",
   "ELS.NewSection": "New section",
   "ELS.ParamsSaved": "[ELS] Parameters saved.",
+  "ELS.DropDraft": "Section “{name}” has unsaved text. Discard it?",
   "ELS.EditSection": "Edit section",
   "ELS.SectionName": "Section name",
   "ELS.SectionNamePlaceholder": "Forest, Dungeon, City...",

@@ -1,7 +1,4 @@
-/**
- * Epic Loading Screens — Foundry VTT v13/v14
- * v2.5.0
- */
+/** 🔥 Cinema · загрузочные экраны (прежде отдельный модуль epic-loading-screens). */
 
 // ═══════════════════════════════════════════════════════════════
 //  НАСТРОЙКИ ПО УМОЛЧАНИЮ
@@ -42,8 +39,6 @@ const _cache = {
     catch { this.bindings = {}; }
     return this.bindings;
   },
-
-  invalidate() { this.sections = null; this.bindings = null; },
 };
 
 function getSections() { return _cache.getSections(); }
@@ -144,6 +139,7 @@ const ELS = {
   tipsBar: null, tipPrefix: null, tipText: null,
   progressBar: null, stallLabel: null,
 
+  _run:          0,     // номер показа: картинка и таймеры прошлого показа новый не трогают
   _ready:        false,
   _minDone:      false,
   _stalled:      false,
@@ -154,19 +150,7 @@ const ELS = {
   _fallbackTimer: null,
 
   _build() {
-    if (document.getElementById("els-loading-overlay")) {
-      this.overlay    = document.getElementById("els-loading-overlay");
-      this.bg         = document.getElementById("els-bg");
-      this.bgNext     = document.getElementById("els-bg-next");
-      this.spinner    = document.getElementById("els-spinner");
-      this.sceneName  = document.getElementById("els-scene-name");
-      this.tipsBar    = document.getElementById("els-tips-bar");
-      this.tipPrefix  = document.querySelector(".els-tip-prefix");
-      this.tipText    = document.querySelector(".els-tip-text");
-      this.progressBar = document.getElementById("els-progress-fill");
-      this.stallLabel = document.querySelector(".els-stall-label");
-      return;
-    }
+    if (this.overlay) return;
     const el = document.createElement("div");
     el.id = "els-loading-overlay";
     el.innerHTML = `
@@ -202,6 +186,7 @@ const ELS = {
 
   show(scene) {
     this._build();
+    this._run++;
     this._ready   = false;
     this._minDone = false;
     this._stopCycle();
@@ -213,6 +198,7 @@ const ELS = {
     clearTimeout(this._fallbackTimer);
     this._fallbackTimer = null;
     this._setStalled(false);
+    this._clearBg();
 
     const section  = getSectionForScene(scene);
     const fadeMs   = game.settings.get(MODULE_ID, "fadeMs")   ?? DEFAULT_FADE_MS;
@@ -226,7 +212,8 @@ const ELS = {
     requestAnimationFrame(() => this.spinner?.classList.add("els-spinner-visible"));
 
     // Название сцены
-    const name = scene?.name ?? "";
+    // Как у ядра: игрокам — «Название в навигации», настоящее имя может выдать сюжет.
+    const name = scene?.navName || scene?.name || "";
     if (this.sceneName) {
       this.sceneName.textContent = name;
       this.sceneName.classList.toggle("els-name-visible", !!name);
@@ -299,7 +286,7 @@ const ELS = {
       const tip = tps.length  ? tps[i  % tps.length]  : null;
 
       if (img && (imgs.length > 1 || first)) {
-        first ? this._setBg(this.bg, img, true) : this._crossfade(img, fadeMs);
+        first ? this._setBg(img) : this._crossfade(img, fadeMs);
       }
 
       if (tip !== null) {
@@ -336,19 +323,28 @@ const ELS = {
   },
 
   // ── Работа с фоном ────────────────────────────────────────
-  _setBg(el, src, fade) {
-    if (!el) return;
-    const apply = () => {
-      el.style.backgroundImage = `url("${src}")`;
-      if (fade) requestAnimationFrame(() =>
-        requestAnimationFrame(() => el.classList.add("els-bg-visible"))
-      );
-    };
-    if (ELSCache.has(src)) { apply(); return; }
-    const img = new Image();
-    img.onload  = () => { ELSCache._ready.add(src); apply(); };
-    img.onerror = () => console.warn(`[ELS] Не удалось загрузить: ${src}`);
+  /**
+   * Показываем, только когда картинка раскодирована: «уже скачана» ещё не значит
+   * «под рукой» — сервер просит браузер перепроверить файл, и посреди загрузки
+   * карты вместо слайда был бы чёрный экран.
+   */
+  _whenReady(src, apply) {
+    const run = this._run;
+    const img = this._img = new Image(); // ссылку держим, чтобы браузер не выбросил картинку
     img.src = src;
+    img.decode().then(() => {
+      ELSCache._ready.add(src);
+      if (run === this._run) apply(() => run === this._run);
+    }).catch(() => console.warn(`[ELS] Не удалось загрузить: ${src}`));
+  },
+
+  _setBg(src) {
+    const el = this.bg;
+    if (!el) return;
+    this._whenReady(src, (alive) => {
+      el.style.backgroundImage = `url("${src}")`;
+      requestAnimationFrame(() => requestAnimationFrame(() => { if (alive()) el.classList.add("els-bg-visible"); }));
+    });
   },
 
   _crossfade(src, fadeMs) {
@@ -358,24 +354,31 @@ const ELS = {
     // Посреди загрузки сцены не докачиваем: листаем только то, что уже есть
     if (!ELSCache.has(src)) return;
 
-    const swap = () => {
+    this._whenReady(src, (alive) => {
       // Ставим картинку пока next скрыт (opacity:0)
       next.style.backgroundImage = `url("${src}")`;
       // Два rAF гарантируют что браузер применил backgroundImage до анимации
       requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (!alive()) return;
         next.style.transition = `opacity ${fadeMs}ms ease`;
         next.style.opacity = "1";
         setTimeout(() => {
+          if (!alive()) return;
           // curr подхватывает картинку — next убирается мгновенно (без transition)
           curr.style.backgroundImage = `url("${src}")`;
+          curr.classList.add("els-bg-visible");
           next.style.transition = "none";
           next.style.opacity = "0";
           next.style.backgroundImage = "";
         }, fadeMs + 50);
       }));
-    };
+    });
+  },
 
-    swap();
+  _clearBg() {
+    this._img = null;
+    if (this.bg)     { this.bg.classList.remove("els-bg-visible"); this.bg.style.backgroundImage = ""; }
+    if (this.bgNext) { this.bgNext.style.transition = "none"; this.bgNext.style.opacity = "0"; this.bgNext.style.backgroundImage = ""; }
   },
 
   // ── Прогресс-бар ──────────────────────────────────────────
@@ -401,6 +404,9 @@ const ELS = {
   // ── Скрытие ───────────────────────────────────────────────
   onSceneReady() {
     this._ready = true;
+    // Карта готова: сторож больше не нужен, экран уберёт минимальное время (до 30 с).
+    clearTimeout(this._fallbackTimer);
+    this._fallbackTimer = null;
     this._finishProgress();
     setTimeout(() => this._tryHide(), 350);
   },
@@ -412,15 +418,15 @@ const ELS = {
   _hide() {
     this._stopCycle();
     if (this._fallbackTimer) { clearTimeout(this._fallbackTimer); this._fallbackTimer = null; }
-    if (!this.overlay) return;
+    if (!this.overlay?.classList.contains("els-visible")) return; // уже скрыт — вторая очистка стёрла бы следующий показ
+    this._run++;
     this._setStalled(false);
     this.spinner?.classList.remove("els-spinner-visible");
     this.tipsBar?.classList.remove("els-tips-visible");
     this.sceneName?.classList.remove("els-name-visible");
     this.overlay.classList.remove("els-visible");
     this._cleanupTimer = setTimeout(() => {
-      if (this.bg)     { this.bg.classList.remove("els-bg-visible"); this.bg.style.backgroundImage = ""; }
-      if (this.bgNext) { this.bgNext.style.transition = "none"; this.bgNext.style.opacity = "0"; this.bgNext.style.backgroundImage = ""; }
+      this._clearBg();
       if (this.tipText)  this.tipText.classList.remove("els-tip-show");
       if (this.progressBar) { this.progressBar.style.transition = "none"; this.progressBar.style.width = "0%"; }
     }, 600);
@@ -574,6 +580,13 @@ class ELSSectionsApp extends foundry.applications.api.ApplicationV2 {
       </div>`;
   }
 
+  /** Отмечены ли все сцены папки, которые сейчас видны (с вложенными). */
+  _allChecked(node) {
+    const all = (n) => [...n.entries, ...n.children.flatMap(all)];
+    const ids = all(node).map(sc => sc.id);
+    return ids.length > 0 && ids.every(id => this._checked.has(id));
+  }
+
   _renderFolder(node, depth, ctx) {
     const f = node.folder;
     const open = !this._collapsed.has(f.id);
@@ -587,7 +600,7 @@ class ELSSectionsApp extends foundry.applications.api.ApplicationV2 {
     return `
       <div class="els-folder" data-folder="${esc(f.id)}">
         <div class="els-fold-head ${own ? "own" : ""}" draggable="true" data-drag-folder="${esc(f.id)}" style="--d:${depth}">
-          <input type="checkbox" class="els-cb" data-folder-cb="${esc(f.id)}" data-tooltip="${esc(L("SelectFolder"))}" />
+          <input type="checkbox" class="els-cb" data-folder-cb="${esc(f.id)}" ${this._allChecked(node) ? "checked" : ""} data-tooltip="${esc(L("SelectFolder"))}" />
           <a class="els-fold-tw" data-action="toggleFolder" data-folder="${esc(f.id)}"><i class="fas fa-caret-${open ? "down" : "right"}"></i></a>
           <i class="fas fa-folder${open ? "-open" : ""} els-fold-ico" ${f.color ? `style="color:${esc(f.color.css ?? f.color)}"` : ""}></i>
           <span class="els-fold-name" data-action="toggleFolder" data-folder="${esc(f.id)}">${esc(f.name)}</span>
@@ -645,11 +658,11 @@ class ELSSectionsApp extends foundry.applications.api.ApplicationV2 {
     const fadeMs   = game.settings.get(MODULE_ID, "fadeMs")    ?? DEFAULT_FADE_MS;
     const minSecs  = game.settings.get(MODULE_ID, "minSecs")   ?? DEFAULT_MIN_SECS;
     const showTips = game.settings.get(MODULE_ID, "showTips")  ?? DEFAULT_SHOW_TIPS;
-    const prefix   = game.settings.get(MODULE_ID, "tipPrefix") || defaultTipPrefix();
+    const prefix   = game.settings.get(MODULE_ID, "tipPrefix"); // пусто — у каждого на своём языке
     return `
       <section class="els-right els-params">
         <h3><i class="fas fa-sliders-h"></i> ${esc(L("Params"))}</h3>
-        <div class="els-field-row"><label>${esc(L("TipPrefixLabel"))}</label><input id="g-prefix" type="text" value="${esc(prefix)}" /></div>
+        <div class="els-field-row"><label>${esc(L("TipPrefixLabel"))}</label><input id="g-prefix" type="text" value="${esc(prefix)}" placeholder="${esc(defaultTipPrefix())}" /></div>
         <div class="els-field-row"><label>${esc(L("MinTime"))}</label><input id="g-min-secs" type="number" value="${minSecs}" min="0" max="30" step="0.5" /></div>
         <div class="els-field-row"><label>${esc(L("FadeSpeed"))}</label><input id="g-fade-ms" type="number" value="${fadeMs}" min="100" max="3000" step="100" /></div>
         <label class="els-checkbox-row"><input id="g-show-tips" type="checkbox" ${showTips ? "checked" : ""} /> ${esc(L("ShowTips"))}</label>
@@ -835,12 +848,12 @@ class ELSSectionsApp extends foundry.applications.api.ApplicationV2 {
     sections.push(s);
     await saveSections(sections);
     this.render();
-    new ELSSectionEditApp(s.id, this).render({ force: true });
+    openEditor(s.id, this);
   }
 
   static _onEditSection(e, t) {
     e.stopPropagation();
-    new ELSSectionEditApp(t.dataset.id, this).render({ force: true });
+    openEditor(t.dataset.id, this);
   }
 
   static async _onMakeDefault(e, t) {
@@ -901,10 +914,17 @@ class ELSSectionsApp extends foundry.applications.api.ApplicationV2 {
 
   static async _onSaveGlobal() {
     const root = this.element;
-    await game.settings.set(MODULE_ID, "tipPrefix", root.querySelector("#g-prefix")?.value    || "");
-    await game.settings.set(MODULE_ID, "minSecs",   Number(root.querySelector("#g-min-secs")?.value) || DEFAULT_MIN_SECS);
-    await game.settings.set(MODULE_ID, "fadeMs",    Number(root.querySelector("#g-fade-ms")?.value)  || DEFAULT_FADE_MS);
-    await game.settings.set(MODULE_ID, "showTips",  !!root.querySelector("#g-show-tips")?.checked);
+    const num = (id, lo, hi, d) => {
+      const v = root.querySelector(id)?.value;
+      return v && Number.isFinite(Number(v)) ? Math.clamp(Number(v), lo, hi) : d; // 0 — тоже значение
+    };
+    const values = {
+      tipPrefix: root.querySelector("#g-prefix")?.value.trim() ?? "",
+      minSecs:   num("#g-min-secs", 0, 30, DEFAULT_MIN_SECS),
+      fadeMs:    num("#g-fade-ms", 100, 3000, DEFAULT_FADE_MS),
+      showTips:  !!root.querySelector("#g-show-tips")?.checked,
+    };
+    for (const [k, v] of Object.entries(values)) await game.settings.set(MODULE_ID, k, v);
     ui.notifications.info(L("ParamsSaved"));
   }
 }
@@ -912,6 +932,28 @@ class ELSSectionsApp extends foundry.applications.api.ApplicationV2 {
 // ═══════════════════════════════════════════════════════════════
 //  РЕДАКТОР СЕКЦИИ
 // ═══════════════════════════════════════════════════════════════
+/** Редактор один. Открыт на другой секции с несохранённым текстом — сначала спросить. */
+async function openEditor(sectionId, parentApp) {
+  const old = foundry.applications.instances.get("els-section-edit");
+  if (old?.sectionId === sectionId) return old.bringToFront();
+  if (old) {
+    if (old.dirty) {
+      const ok = await foundry.applications.api.DialogV2.confirm({
+        window: { title: L("EditSection") },
+        content: `<p>${esc(LF("DropDraft", { name: old._sec().name || L("Untitled") }))}</p>`,
+      });
+      if (!ok) return old.bringToFront();
+    }
+    await old.close({ animate: false });
+  }
+  return new ELSSectionEditApp(sectionId, parentApp).render({ force: true });
+}
+
+/** Окно секций тоже одно: второе стёрло бы поиск и отметки первого. */
+function openSections() {
+  return (foundry.applications.instances.get("els-sections-app") ?? new ELSSectionsApp()).render({ force: true });
+}
+
 class ELSSectionEditApp extends foundry.applications.api.ApplicationV2 {
   constructor(sectionId, parentApp) { super(); this.sectionId = sectionId; this.parentApp = parentApp; }
 
@@ -943,10 +985,10 @@ class ELSSectionEditApp extends foundry.applications.api.ApplicationV2 {
     // Набранное, но ещё не сохранённое (добавили/убрали картинку) — не терять.
     const d = this._draft ?? { name: sec.name ?? "", prefix: sec.prefix ?? "", tips: (sec.tips ?? []).join("\n") };
 
-    const imgs = (sec.images ?? []).map((src, i) => `
+    const imgs = (sec.images ?? []).map((src) => `
       <div class="els-img" title="${esc(src)}">
         <img src="${esc(src)}" loading="lazy" onerror="this.classList.add('bad')" />
-        <button type="button" data-action="removeImage" data-index="${i}" data-tooltip="${esc(L("Remove"))}"><i class="fas fa-xmark"></i></button>
+        <button type="button" data-action="removeImage" data-src="${esc(src)}" data-tooltip="${esc(L("Remove"))}"><i class="fas fa-xmark"></i></button>
       </div>`).join("");
 
     const sections = getSections();
@@ -994,6 +1036,13 @@ class ELSSectionEditApp extends foundry.applications.api.ApplicationV2 {
 
   _replaceHTML(result, content, options) { content.replaceChildren(result); }
 
+  /** Есть ли в форме текст, которого нет в секции. */
+  get dirty() {
+    const sec = this._sec(), v = (id) => this.element?.querySelector(id)?.value ?? "";
+    return !!sec && (v("#els-sec-name") !== (sec.name ?? "") || v("#els-sec-prefix") !== (sec.prefix ?? "")
+      || v("#els-sec-tips") !== (sec.tips ?? []).join("\n"));
+  }
+
   /** Запомнить поля формы перед перерисовкой. */
   _keepDraft() {
     const root = this.element;
@@ -1015,7 +1064,7 @@ class ELSSectionEditApp extends foundry.applications.api.ApplicationV2 {
     sec.images.push(...fresh);
     await saveSections(sections);
     this._keepDraft();
-    this.render({ force: true });
+    this.render(); // без force: закрытое за это время окно само не вернётся
     this.parentApp?.render();
     return fresh.length;
   }
@@ -1060,17 +1109,20 @@ class ELSSectionEditApp extends foundry.applications.api.ApplicationV2 {
     const sections = getSections();
     const sec = sections.find(s => s.id === this.sectionId);
     if (!sec) return;
-    sec.images.splice(Number(t.dataset.index), 1);
+    // По пути, а не по номеру: второй быстрый щелчок удалил бы соседнюю картинку.
+    const i = sec.images.indexOf(t.dataset.src);
+    if (i < 0) return;
+    sec.images.splice(i, 1);
     await saveSections(sections);
     this._keepDraft();
-    this.render({ force: true });
+    this.render(); // без force: закрытое за это время окно само не вернётся
     this.parentApp?.render();
   }
 
   static async _onMakeDefault() {
     await game.settings.set(MODULE_ID, "defaultSection", this.sectionId);
     this._keepDraft();
-    this.render({ force: true });
+    this.render(); // без force: закрытое за это время окно само не вернётся
     this.parentApp?.render();
   }
 
@@ -1102,7 +1154,7 @@ class ELSSectionEditApp extends foundry.applications.api.ApplicationV2 {
       .split("\n").map(s => s.trim()).filter(Boolean);
     await saveSections(sections);
     ui.notifications.info(LF("SectionSaved", { name: sec.name }));
-    this.parentApp?.render({ force: true });
+    this.parentApp?.render();
     this.close();
   }
 }
@@ -1128,8 +1180,6 @@ Hooks.once("init", () => {
     hint: "ELS.MenuHint",
     icon: "fas fa-layer-group", type: ELSSectionsApp, restricted: true,
   });
-
-  console.log("%c[ELS]%c v2.5.0 init (v13/v14)", "color:#c9a84c;font-weight:bold", "color:#888");
 });
 
 Hooks.once("ready", () => {
@@ -1137,11 +1187,10 @@ Hooks.once("ready", () => {
   ELSCache.preloadAll();
   // Запомнить стартовую сцену чтобы canvasTearDown не сработал как "смена" при смене уровня
   _activeSceneId = canvas?.scene?.id ?? game.scenes?.active?.id ?? null;
-  console.log("%c[ELS]%c ready", "color:#c9a84c;font-weight:bold", "color:#888");
+  (game.burnCinema ??= {}).openScreens = openSections; // для картотеки Cinema (scripts/catalog.js)
 });
 
 // ── Кнопка на панели инструментов ────────────────────────────
-// v14 сохраняет ту же object-based структуру что и v13
 Hooks.on("getSceneControlButtons", (controls) => {
   if (game.modules.get("burnhub")?.active) return; // с BurnHub кнопка в папке 🔥 Burn
   if (!game.user?.isGM) return; // без BurnHub — своя кнопка (как раньше, только ГМ)
@@ -1158,7 +1207,7 @@ Hooks.on("getSceneControlButtons", (controls) => {
         icon:    "fas fa-photo-film",
         button:  true,
         visible: true,
-        onClick: () => new ELSSectionsApp().render({ force: true }),
+        onChange: openSections,
       },
     },
   };
@@ -1202,6 +1251,7 @@ function _catchUp() {
 // Здесь сразу обновляем _activeSceneId и показываем оверлей.
 Hooks.on("updateScene", (scene, changes) => {
   if (!changes.active) return;
+  if (game.settings.get("core", "noCanvas")) return; // холст выключен у игрока: грузить нечего, canvasReady не придёт
 
   // Если canvas уже показывает эту сцену и готов — смысла в оверлее нет.
   // Это случай "активировать уже просматриваемую сцену" или повторная активация.
@@ -1219,17 +1269,12 @@ Hooks.on("updateScene", (scene, changes) => {
 // canvasTearDown — резервный хук на случай если updateScene пропустили.
 // Смена уровня тоже вызывает canvasTearDown, но canvas.scene.id остаётся прежним.
 // Поэтому показываем оверлей ТОЛЬКО если scene ID изменился.
-Hooks.on("canvasTearDown", () => {
+// И только если открывают именно активную сцену: ГМ мог просто заглянуть в другую.
+Hooks.on("canvasTearDown", (_canvas, { nextScene } = {}) => {
   if (ELS.overlay?.classList.contains("els-visible")) return;
-
-  const nextId = game.scenes?.active?.id ?? null;
-  if (!nextId) return;
-
-  // Та же сцена — смена уровня, пропускаем
-  if (nextId === _activeSceneId) return;
-
-  _activeSceneId = nextId;
-  ELS.show(game.scenes?.active ?? null);
+  if (!nextScene?.active || nextScene.id === _activeSceneId) return;
+  _activeSceneId = nextScene.id;
+  ELS.show(nextScene);
 });
 
 // canvasReady — скрываем оверлей.
@@ -1242,8 +1287,3 @@ Hooks.on("canvasReady", () => {
 });
 
 window.ELS = ELS;
-
-// ─── Экспорт для картотеки Cinema (scripts/catalog.js) ───
-Hooks.once("ready", () => {
-  (game.burnCinema ??= {}).openScreens = () => new ELSSectionsApp().render({ force: true });
-});

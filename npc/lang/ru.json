@@ -91,6 +91,7 @@
   "NPCCARDS.InspectHint": "Правая кнопка — перевернуть • щелчок мимо — закрыть",
   "NPCCARDS.LoreEmpty": "Мастер пока ничего не написал",
   "NPCCARDS.DeleteCard": "Удалить карточку",
+  "NPCCARDS.ConfirmDropDraft": "В Мастерской осталась несохранённая карточка «{name}». Отбросить её?",
   "NPCCARDS.ConfirmDelete": "Удалить карточку «{name}» из базы? У игроков она тоже пропадёт.",
   "NPCCARDS.DeleteTemplate": "Удалить рамку",
   "NPCCARDS.ConfirmDeleteTemplate": "Удалить эту рамку? Карточки с ней останутся и получат первую встроенную.",

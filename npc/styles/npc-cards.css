@@ -2,37 +2,29 @@
    NPC CARDS MODULE — Styles
    ═══════════════════════════════════════════════════════════ */
 
-/* Local Alegreya font */
+/* Alegreya — одна копия на карточки и загрузочные экраны */
 @font-face {
   font-family: 'Alegreya';
   src: url('../assets/fonts/Alegreya-Regular.ttf') format('truetype');
-  font-weight: 400; font-style: normal;
+  font-weight: 400; font-style: normal; font-display: swap;
 }
 @font-face {
   font-family: 'Alegreya';
   src: url('../assets/fonts/Alegreya-Italic.ttf') format('truetype');
-  font-weight: 400; font-style: italic;
-}
-@font-face {
-  font-family: 'Alegreya';
-  src: url('../assets/fonts/Alegreya-SemiBold.ttf') format('truetype');
-  font-weight: 600; font-style: normal;
+  font-weight: 400; font-style: italic; font-display: swap;
 }
 @font-face {
   font-family: 'Alegreya';
   src: url('../assets/fonts/Alegreya-Bold.ttf') format('truetype');
-  font-weight: 700; font-style: normal;
+  font-weight: 700; font-style: normal; font-display: swap;
 }
 @font-face {
   font-family: 'Alegreya';
   src: url('../assets/fonts/Alegreya-BoldItalic.ttf') format('truetype');
-  font-weight: 700; font-style: italic;
+  font-weight: 700; font-style: italic; font-display: swap;
 }
 
 :root {
-  --npc-gold: #c9a84c;
-  --npc-gold-light: #f0d080;
-  --npc-dark: #0d0d1a;
   --npc-card-w: 300px;
   --npc-card-h: 384px;
   --npc-font: 'Alegreya', serif;
@@ -426,18 +418,6 @@
 .npc-card[data-tone="dark"] .npc-card-name { color: #3a2a10; text-shadow: 0 0 6px #fff8e6, 0 0 2px #fff; }
 .npc-card[data-tone="dark"] .npc-card-desc { color: #3a2c18; text-shadow: 0 0 5px #fff8e6; }
 
-/* Per-template positions — все по arcane */
-.npc-card[data-template="arcane"]    { --npc-art-top:16%; --npc-art-left:18%; --npc-art-w:59%; --npc-art-h:65%; --npc-text-top:83%; }
-.npc-card[data-template="adventure"] { --npc-art-top:16%; --npc-art-left:18%; --npc-art-w:59%; --npc-art-h:65%; --npc-text-top:83%; }
-.npc-card[data-template="silver"]    { --npc-art-top:16%; --npc-art-left:18%; --npc-art-w:59%; --npc-art-h:65%; --npc-text-top:83%; }
-.npc-card[data-template="divine"]    { --npc-art-top:16%; --npc-art-left:18%; --npc-art-w:59%; --npc-art-h:65%; --npc-text-top:83%; }
-.npc-card[data-template="map"]       { --npc-art-top:16%; --npc-art-left:18%; --npc-art-w:59%; --npc-art-h:65%; --npc-text-top:83%; }
-
-/* Цвет имени на рамке, если текст светлый */
-.npc-card[data-template="silver"][data-tone="light"] .npc-card-name { color: #c0d0e0; }
-.npc-card[data-template="divine"][data-tone="light"] .npc-card-name { color: #fff8e0; }
-.npc-card[data-template="map"][data-tone="light"]    .npc-card-name { color: #e0b870; }
-
 /* Тёмные чернила под каждую светлую рамку */
 .npc-card[data-template="silver"][data-tone="dark"] .npc-card-name { color: #26313f; }
 .npc-card[data-template="silver"][data-tone="dark"] .npc-card-desc { color: #2f3a48; }
@@ -445,18 +425,6 @@
 .npc-card[data-template="divine"][data-tone="dark"] .npc-card-desc { color: #4a3618; }
 .npc-card[data-template="map"][data-tone="dark"]    .npc-card-name { color: #4a2c0e; }
 .npc-card[data-template="map"][data-tone="dark"]    .npc-card-desc { color: #3c2810; }
-
-.npc-card-shine {
-  position: absolute;
-  inset: 0;
-  /* No overflow:hidden — that creates black rect over transparent PNG */
-  pointer-events: none;
-  z-index: 5;
-  border-radius: 8px;
-}
-
-/* On regular cards: no shine */
-.npc-card-shine::after { content: none; }
 
 /* ── TOOLBAR BUTTON ──────────────────────────────────────────── */
 li[data-tool="npc-cards-open"] button:hover,
@@ -476,14 +444,11 @@ button[data-tool="npc-cards-open"]:hover {
 .npc-rl-tilt {
   position: absolute; inset: 0;
   transform-style: preserve-3d;
-  transform: rotateX(var(--rx, 0deg)) rotateY(calc(var(--ry, 0deg) + var(--flip, 0deg)));
+  transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
   transition: transform .15s ease-out;
 }
-.npc-relief.npc-rl-flip { --flip: 180deg; }
-.npc-relief.npc-rl-flip .npc-rl-tilt { transition: none; }
-.npc-relief.npc-rl-turning .npc-rl-tilt { transition: transform 1s cubic-bezier(.3,1.35,.5,1); }
 .npc-rl-tilt > * { position: absolute; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
-.npc-rl-base, .npc-rl-frame, .npc-rl-glare, .npc-rl-back {
+.npc-rl-base, .npc-rl-frame, .npc-rl-glare {
   inset: 0; width: 100%; height: 100%; max-width: none; border: none; pointer-events: none;
 }
 .npc-rl-base  { transform: translateZ(0); }
@@ -515,6 +480,7 @@ button[data-tool="npc-cards-open"]:hover {
 .npc-relief[data-metal="bronze"] .npc-rl-foil { -webkit-mask-image: url("../assets/cards/relief/foil-bronze.webp"); mask-image: url("../assets/cards/relief/foil-bronze.webp"); }
 .npc-relief[data-metal="dark"]   .npc-rl-foil { -webkit-mask-image: url("../assets/cards/relief/foil-dark.webp"); mask-image: url("../assets/cards/relief/foil-dark.webp"); }
 .npc-relief[data-foil] .npc-rl-foil { opacity: .75; }
+.npc-relief:not([data-foil]) .npc-rl-foil { display: none; } /* не качать маску и не держать слой зря */
 
 /* Арт: окно того же размера, что у плоских рамок; выше начала арки — поверх рамки */
 .npc-rl-fig {
@@ -526,8 +492,11 @@ button[data-tool="npc-cards-open"]:hover {
 }
 .npc-relief .npc-card-art {
   top: 29.88%; left: 13%; width: 74%; height: 51.07%;
-  overflow: visible; border-radius: 0; pointer-events: auto;
+  overflow: visible; border-radius: 0; pointer-events: none;
 }
+/* Мышью арт двигают только в Мастерской. В остальных местах невидимый край
+   увеличенного арта перехватывал бы щелчки мимо карточки. */
+#npc-cards-app .npc-stage .npc-relief .npc-card-art { pointer-events: auto; }
 .npc-relief .npc-card-art img { filter: drop-shadow(0 4px 5px rgba(0,0,0,.6)); }
 /* Низ окна уходит в темноту — край арта, поднятого вверх, не виден */
 .npc-rl-fade {
@@ -544,10 +513,8 @@ button[data-tool="npc-cards-open"]:hover {
   /* режим наложения здесь сплющивает 3D — не ставить */
   background: radial-gradient(circle at var(--gx, 30%) var(--gy, 22%), rgba(255,255,255,.2) 0%, rgba(255,255,255,0) 45%);
 }
-.npc-relief .npc-card-shine { transform: translateZ(12.5px); border-radius: 4.6% / 3.6%; }
 
-/* Рубашка и толщина */
-.npc-rl-back { transform: translateZ(-4px) rotateY(180deg); }
+/* Толщина */
 .npc-rl-edge {
   inset: 0; border-radius: 4.6% / 3.6%;
   transform: translateZ(var(--z, -1px));
@@ -567,7 +534,7 @@ button[data-tool="npc-cards-open"]:hover {
 .npc-relief[data-metal="arcane"] .npc-rl-fig { -webkit-mask-image: url("../assets/cards/relief/pop-arcane.webp"); mask-image: url("../assets/cards/relief/pop-arcane.webp"); }
 .npc-relief[data-metal="arcane"] .npc-rl-edge { background: linear-gradient(90deg, #3a2610, #a8783a 50%, #3a2610); }
 /* у старых рамок вокруг тела прозрачные поля: толщина и блик — только под телом */
-.npc-relief[data-metal="arcane"] .npc-rl-edge, .npc-relief[data-metal="arcane"] .npc-rl-glare, .npc-relief[data-metal="arcane"] .npc-card-shine { inset: auto; left: 7.19%; top: 4.45%; width: 82.44%; height: 90.86%; border-radius: 6.6px; }
+.npc-relief[data-metal="arcane"] .npc-rl-edge, .npc-relief[data-metal="arcane"] .npc-rl-glare { inset: auto; left: 7.19%; top: 4.45%; width: 82.44%; height: 90.86%; border-radius: 6.6px; }
 .npc-relief[data-metal="arcane"] .npc-card-art { top: 36%; left: 18%; width: 59%; height: 49.52%; }
 .npc-relief[data-metal="arcane"] .npc-rl-fade { left: 20.66%; width: 55.69%; top: 67.03%; height: 14.06%; border-radius: 0 0 18px 18px; }
 .npc-relief[data-metal="arcane"][data-place="under"] { --npc-text-left: 23.45%; --npc-text-top: 86.25%; --npc-text-shift: -50%; --npc-text-w: 49.90%; --npc-text-h: 8.44%; --npc-plate: 16,21,36; }
@@ -576,7 +543,7 @@ button[data-tool="npc-cards-open"]:hover {
 .npc-relief[data-metal="adventure"] .npc-rl-foil { -webkit-mask-image: url("../assets/cards/relief/foil-adventure.webp"); mask-image: url("../assets/cards/relief/foil-adventure.webp"); }
 .npc-relief[data-metal="adventure"] .npc-rl-fig { -webkit-mask-image: url("../assets/cards/relief/pop-adventure.webp"); mask-image: url("../assets/cards/relief/pop-adventure.webp"); }
 .npc-relief[data-metal="adventure"] .npc-rl-edge { background: linear-gradient(90deg, #4a2c12, #b07a3a 50%, #4a2c12); }
-.npc-relief[data-metal="adventure"] .npc-rl-edge, .npc-relief[data-metal="adventure"] .npc-rl-glare, .npc-relief[data-metal="adventure"] .npc-card-shine { inset: auto; left: 7.19%; top: 4.45%; width: 82.44%; height: 90.86%; border-radius: 6.6px; }
+.npc-relief[data-metal="adventure"] .npc-rl-edge, .npc-relief[data-metal="adventure"] .npc-rl-glare { inset: auto; left: 7.19%; top: 4.45%; width: 82.44%; height: 90.86%; border-radius: 6.6px; }
 .npc-relief[data-metal="adventure"] .npc-card-art { top: 36%; left: 18%; width: 59%; height: 49.52%; }
 .npc-relief[data-metal="adventure"] .npc-rl-fade { left: 20.66%; width: 55.69%; top: 67.03%; height: 14.06%; border-radius: 0 0 18px 18px; }
 .npc-relief[data-metal="adventure"][data-place="under"] { --npc-text-left: 32.14%; --npc-text-top: 86.56%; --npc-text-shift: -50%; --npc-text-w: 27.74%; --npc-text-h: 10.62%; --npc-plate: 16,21,36; }
@@ -585,7 +552,7 @@ button[data-tool="npc-cards-open"]:hover {
 .npc-relief[data-metal="argent"] .npc-rl-foil { -webkit-mask-image: url("../assets/cards/relief/foil-argent.webp"); mask-image: url("../assets/cards/relief/foil-argent.webp"); }
 .npc-relief[data-metal="argent"] .npc-rl-fig { -webkit-mask-image: url("../assets/cards/relief/pop-argent.webp"); mask-image: url("../assets/cards/relief/pop-argent.webp"); }
 .npc-relief[data-metal="argent"] .npc-rl-edge { background: linear-gradient(90deg, #55585e, #c9ccd2 50%, #55585e); }
-.npc-relief[data-metal="argent"] .npc-rl-edge, .npc-relief[data-metal="argent"] .npc-rl-glare, .npc-relief[data-metal="argent"] .npc-card-shine { inset: auto; left: 7.19%; top: 4.45%; width: 82.44%; height: 90.86%; border-radius: 6.6px; }
+.npc-relief[data-metal="argent"] .npc-rl-edge, .npc-relief[data-metal="argent"] .npc-rl-glare { inset: auto; left: 7.19%; top: 4.45%; width: 82.44%; height: 90.86%; border-radius: 6.6px; }
 .npc-relief[data-metal="argent"] .npc-card-art { top: 36%; left: 18%; width: 59%; height: 49.52%; }
 .npc-relief[data-metal="argent"] .npc-rl-fade { left: 20.26%; width: 56.19%; top: 66.64%; height: 14.06%; border-radius: 0 0 18px 18px; }
 .npc-relief[data-metal="argent"][data-place="under"] { --npc-text-left: 25.45%; --npc-text-top: 86.41%; --npc-text-shift: -50%; --npc-text-w: 45.61%; --npc-text-h: 10.31%; --npc-plate: 250,244,230; }
@@ -594,7 +561,7 @@ button[data-tool="npc-cards-open"]:hover {
 .npc-relief[data-metal="divine"] .npc-rl-foil { -webkit-mask-image: url("../assets/cards/relief/foil-divine.webp"); mask-image: url("../assets/cards/relief/foil-divine.webp"); }
 .npc-relief[data-metal="divine"] .npc-rl-fig { -webkit-mask-image: url("../assets/cards/relief/pop-divine.webp"); mask-image: url("../assets/cards/relief/pop-divine.webp"); }
 .npc-relief[data-metal="divine"] .npc-rl-edge { background: linear-gradient(90deg, #6a4c16, #e0c070 50%, #6a4c16); }
-.npc-relief[data-metal="divine"] .npc-rl-edge, .npc-relief[data-metal="divine"] .npc-rl-glare, .npc-relief[data-metal="divine"] .npc-card-shine { inset: auto; left: 6.59%; top: 3.91%; width: 83.63%; height: 91.88%; border-radius: 6.6px; }
+.npc-relief[data-metal="divine"] .npc-rl-edge, .npc-relief[data-metal="divine"] .npc-rl-glare { inset: auto; left: 6.59%; top: 3.91%; width: 83.63%; height: 91.88%; border-radius: 6.6px; }
 .npc-relief[data-metal="divine"] .npc-card-art { top: 36%; left: 18%; width: 59%; height: 49.52%; }
 .npc-relief[data-metal="divine"] .npc-rl-fade { left: 20.66%; width: 55.69%; top: 67.19%; height: 14.06%; border-radius: 0 0 18px 18px; }
 .npc-relief[data-metal="divine"][data-place="under"] { --npc-text-left: 31.24%; --npc-text-top: 86.41%; --npc-text-shift: -50%; --npc-text-w: 36.73%; --npc-text-h: 8.44%; --npc-plate: 252,247,233; }
@@ -603,7 +570,7 @@ button[data-tool="npc-cards-open"]:hover {
 .npc-relief[data-metal="map"] .npc-rl-foil { -webkit-mask-image: url("../assets/cards/relief/foil-map.webp"); mask-image: url("../assets/cards/relief/foil-map.webp"); }
 .npc-relief[data-metal="map"] .npc-rl-fig { -webkit-mask-image: url("../assets/cards/relief/pop-map.webp"); mask-image: url("../assets/cards/relief/pop-map.webp"); }
 .npc-relief[data-metal="map"] .npc-rl-edge { background: linear-gradient(90deg, #3e2a14, #9c7a4c 50%, #3e2a14); }
-.npc-relief[data-metal="map"] .npc-rl-edge, .npc-relief[data-metal="map"] .npc-rl-glare, .npc-relief[data-metal="map"] .npc-card-shine { inset: auto; left: 6.39%; top: 4.22%; width: 86.23%; height: 91.56%; border-radius: 5.4px; }
+.npc-relief[data-metal="map"] .npc-rl-edge, .npc-relief[data-metal="map"] .npc-rl-glare { inset: auto; left: 6.39%; top: 4.22%; width: 86.23%; height: 91.56%; border-radius: 5.4px; }
 .npc-relief[data-metal="map"] .npc-card-art { top: 36%; left: 18%; width: 59%; height: 49.52%; }
 .npc-relief[data-metal="map"] .npc-rl-fade { left: 21.66%; width: 53.19%; top: 65.70%; height: 14.06%; border-radius: 0 0 18px 18px; }
 .npc-relief[data-metal="map"][data-place="under"] { --npc-text-left: 34.13%; --npc-text-top: 85.70%; --npc-text-shift: -50%; --npc-text-w: 30.94%; --npc-text-h: 9.84%; --npc-plate: 247,242,230; }
@@ -656,18 +623,16 @@ button[data-tool="npc-cards-open"]:hover {
   -webkit-backdrop-filter: blur(7px) brightness(.5) saturate(.8); backdrop-filter: blur(7px) brightness(.5) saturate(.8);
 }
 .npc-rv-rays {
-  position: absolute; left: 50%; top: 45%; width: 170vmax; height: 170vmax; translate: -50% -50%; pointer-events: none;
+  position: absolute; left: 50%; top: 45%; width: 102vmax; height: 102vmax; translate: -50% -50%; pointer-events: none;
   background:
     repeating-conic-gradient(from 0deg, rgba(255,214,140,0) 0deg, rgba(255,214,140,.26) 3deg, rgba(255,214,140,0) 7deg, rgba(255,214,140,0) 19deg),
     repeating-conic-gradient(from 11deg, rgba(190,210,255,0) 0deg, rgba(190,210,255,.14) 2deg, rgba(190,210,255,0) 5deg, rgba(190,210,255,0) 13deg);
-  filter: blur(12px);
-  -webkit-mask: radial-gradient(circle, #000 0%, rgba(0,0,0,.55) 14%, transparent 42%);
-  mask: radial-gradient(circle, #000 0%, rgba(0,0,0,.55) 14%, transparent 42%);
+  -webkit-mask: radial-gradient(circle, #000 0%, rgba(0,0,0,.55) 23%, transparent 70%);
+  mask: radial-gradient(circle, #000 0%, rgba(0,0,0,.55) 23%, transparent 70%);
   mix-blend-mode: screen; opacity: 0; transition: opacity 1.4s ease-out;
-  animation: npcRvSpin 70s linear infinite;
 }
 @keyframes npcRvSpin { to { rotate: 360deg; } }
-.npc-rv.burst .npc-rv-rays { opacity: 1; }
+.npc-rv.burst .npc-rv-rays { opacity: 1; animation: npcRvSpin 70s linear infinite; }
 .npc-rv-glow {
   position: absolute; left: 50%; top: 45%; width: 80vmin; height: 80vmin; translate: -50% -50%; scale: .5; pointer-events: none;
   background: radial-gradient(circle, rgba(255,205,120,.6) 0%, rgba(255,170,80,.2) 38%, rgba(255,150,60,0) 68%);
@@ -724,14 +689,13 @@ button[data-tool="npc-cards-open"]:hover {
 .npc-fx-back, .npc-fx-info { position: absolute; inset: 0; width: 100%; height: 100%; transform: translateZ(-5px) rotateY(180deg);
   backface-visibility: hidden; -webkit-backface-visibility: hidden; }
 .npc-fx-back { max-width: none; border: none; pointer-events: none; }
-/* Карточка в показе и осмотре: 3D от сцены, без наведения и своей рубашки */
+/* Карточка в показе и осмотре: 3D от сцены, без наведения */
 .npc-rv .npc-card, .npc-ins .npc-card,
 .npc-rv .npc-card:hover, .npc-ins .npc-card:hover {
   transform: none; filter: none; cursor: default; backface-visibility: hidden; -webkit-backface-visibility: hidden;
 }
 .npc-rv .npc-card.npc-relief, .npc-ins .npc-card.npc-relief { perspective: none; transform-style: preserve-3d; }
 .npc-rv .npc-relief, .npc-ins .npc-relief { --rx: 0deg; --ry: 0deg; }
-.npc-rv .npc-rl-back, .npc-ins .npc-rl-back { display: none; }
 
 /* Оборот с текстом ГМа */
 .npc-fx-info img { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; border: none; }
@@ -751,3 +715,7 @@ button[data-tool="npc-cards-open"]:hover {
 /* Мастерская: поле текста оборота */
 /* форма — гибкая колонка: без flex-shrink поле сжимается до 60px */
 #npc-cards-app .npc-form textarea.npc-lore { height: 150px; flex-shrink: 0; font-style: normal; font-size: 13px; line-height: 1.4; }
+
+/* Карточки за краем списка не рисуются: у каждой около десяти 3D-слоёв.
+   Запас — на арт выше арки и тень при наведении. */
+#npc-cards-app .npc-grid .npc-box, #npc-cards-app .npc-pgrid .npc-box { content-visibility: auto; overflow-clip-margin: 130px; }

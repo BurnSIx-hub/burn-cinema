@@ -126,7 +126,7 @@
 .sr-meta i { margin-right: 3px; }
 .sr-you { color: #7ac77a; }
 
-.sr-desc { margin: 0; color: var(--sr-muted); font-size: 12px; line-height: 1.35; }
+.sr-desc { margin: 0; white-space: pre-line; color: var(--sr-muted); font-size: 12px; line-height: 1.35; }
 
 .sr-criteria { display: flex; flex-direction: column; gap: 4px; }
 .sr-crit-row { display: grid; grid-template-columns: 92px 1fr 34px; align-items: center; gap: 8px; }
@@ -164,7 +164,7 @@
 .sr-vote-headtext { min-width: 0; }
 .sr-vote-num { color: var(--sr-gold); font-weight: 700; font-size: 12px; }
 .sr-vote-title { margin: 2px 0; font-size: 18px; }
-.sr-vote-desc { margin: 0; color: var(--sr-muted); font-size: 12px; }
+.sr-vote-desc { margin: 0; white-space: pre-line; max-height: 30vh; overflow-y: auto; color: var(--sr-muted); font-size: 12px; }
 .sr-vote-note { color: var(--sr-muted); font-size: 12px; margin: 0; }
 
 .sr-vote-crits { display: flex; flex-direction: column; gap: 10px; }

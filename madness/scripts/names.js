@@ -128,6 +128,9 @@ export function swapNames(node) {
 /* --------------------------------- Чат ------------------------------------ */
 
 const MARK = "bmMadness"; // data-bm-madness: в сообщении что-то подменено
+const FLASH = "bmFlash";  // data-bm-flash: подменено, пока шла вспышка, — после неё вернуть
+let flashOn = false;
+const mark = (el) => { el.dataset[MARK] = "1"; if (flashOn) el.dataset[FLASH] = "1"; };
 const WATCHED = new WeakSet();
 
 /** dnd5e достраивает часть сообщения уже в чате (цели атаки) — следим. */
@@ -137,7 +140,7 @@ function watchMessage(el) {
   new MutationObserver((records) => {
     if (!hasLooks()) return;
     for (const r of records) {
-      for (const n of r.addedNodes) if (swapNames(n)) el.dataset[MARK] = "1";
+      for (const n of r.addedNodes) if (swapNames(n)) mark(el);
     }
   }).observe(el, { childList: true, subtree: true });
 }
@@ -164,7 +167,7 @@ function onRenderMessage(message, html) {
     if (entry?.img && setAvatar(html, entry.img)) touched = true;
     if (swapNames(html)) touched = true;
     if (nameSwaps()) watchMessage(html);
-    if (touched) html.dataset[MARK] = "1";
+    if (touched) mark(html);
   } catch (err) {
     console.warn("burn-cinema | безумие: не удалось подменить имя в сообщении", err);
   }
@@ -193,6 +196,7 @@ async function combatTurnContext(wrapped, combat, combatant, ...rest) {
 /* ---------------------------- Перерисовка --------------------------------- */
 
 let lastSig = JSON.stringify([[], []]); // обликов нет — перерисовывать нечего
+let lastHeld = "[]";
 
 function namesSig() {
   const pick = (m) => [...m].filter(([, e]) => e.label || e.img).map(([id, e]) => [id, e.label || "", e.img || ""]).sort();
@@ -202,20 +206,34 @@ function namesSig() {
 /**
  * Облик сменился — перерисовать трекеры и сообщения, где он виден сейчас
  * или был виден раньше. Зовёт движок после каждой пересборки видений.
+ *
+ * Старые сообщения перерисовываем только ради удерживаемых обликов: вспышка
+ * длится секунды, а каждая гоняла бы заново всю ленту чата, дважды.
+ * heldSig — подпись удерживаемых обликов, flash — идёт ли вспышка облика.
  */
-export function syncNameViews() {
+export function syncNameViews(heldSig, flash) {
   swapCache = undefined;
+  flashOn = flash;
   const sig = namesSig();
-  if (sig === lastSig) return;
+  const all = sig !== lastSig, chat = heldSig !== lastHeld;
+  if (!all && !chat) return;
   lastSig = sig;
+  lastHeld = heldSig;
 
   const Tracker = foundry.applications?.sidebar?.tabs?.CombatTracker;
-  for (const app of foundry.applications?.instances?.values?.() ?? []) {
+  if (all) for (const app of foundry.applications?.instances?.values?.() ?? []) {
     if (Tracker && app instanceof Tracker && app.rendered) app.render();
   }
 
   const log = ui.chat?.element;
   if (!log) return;
+  if (!chat) {
+    if (!flash) for (const el of log.querySelectorAll(".message[data-bm-flash]")) {
+      const msg = game.messages.get(el.dataset.messageId);
+      if (msg) ui.chat.updateMessage(msg);
+    }
+    return;
+  }
   const s = nameSwaps();
   for (const el of log.querySelectorAll(".message[data-message-id]")) {
     const msg = game.messages.get(el.dataset.messageId);

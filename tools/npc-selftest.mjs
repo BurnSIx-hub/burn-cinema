@@ -93,7 +93,7 @@ export async function runNpcTests(check) {
   check("npc: пять старых рамок и четыре чеканные — объёмные", relief.join() === "arcane,adventure,argent,divine,map,gold,silver,bronze,dark", relief.join());
   const OLD5 = ["arcane", "adventure", "argent", "divine", "map"];
   const missing = [];
-  for (const m of relief) for (const f of ["base", "back", "foil", ...["c", "l", "r", "u", "d"].map(k => "frame-" + k)]) {
+  for (const m of relief) for (const f of ["base", "back", "info", "foil", ...["c", "l", "r", "u", "d"].map(k => "frame-" + k)]) {
     const file = f.startsWith("frame-") ? `frame-${m}-${f.slice(6)}.webp` : `${f}-${m}.webp`;
     if (!existsSync(join(root, "npc/assets/cards/relief", file))) missing.push(file);
   }
@@ -105,9 +105,9 @@ export async function runNpcTests(check) {
   const rArt = css.match(/\.npc-relief \.npc-card-art \{[^}]*\}/)?.[0] ?? "";
   check("npc: окно арта объёмной карточки того же размера", /width: 74%/.test(rArt) && /height: 51\.07%/.test(rArt) && /top: 29\.88%/.test(rArt));
   check("npc: фольга сохраняется", /foil: !!d\.foil/.test(main));
-  check("npc: в Мастерской, показе и осмотре общий наклон не вмешивается", /closest\("\.npc-stage, \.npc-rv, \.npc-ins"\)/.test(main));
-  check("npc: слушатель наклона один на документ", (main.match(/addEventListener\("pointermove", onTiltMove/g) ?? []).length === 1);
-  check("npc: лицевые слои прячутся при перевороте", /\.npc-rl-tilt > \* \{[^}]*backface-visibility: hidden/.test(css) && /\.npc-rl-back \{ transform: translateZ\(-4px\) rotateY\(180deg\)/.test(css));
+  check("npc: в Мастерской наклон не вмешивается", /closest\("\.npc-stage"\)/.test(main));
+  check("npc: слушатель наклона один и живёт с окном", /this\.element\.addEventListener\("pointermove", onTiltMove/.test(main) && (main.match(/addEventListener\("pointermove", onTiltMove/g) ?? []).length === 1);
+  check("npc: лицевые слои прячутся при перевороте", /\.npc-rl-tilt > \* \{[^}]*backface-visibility: hidden/.test(css) && /\.npc-fx-back, \.npc-fx-info \{[^}]*rotateY\(180deg\)[^}]*backface-visibility: hidden/.test(css));
   // 3D не сплющивается: прозрачность и наложение — не на слоях с preserve-3d
   const fx = readFileSync(join(root, "npc/scripts/fx.mjs"), "utf8");
   const flyAnim = fx.match(/fly\.animate\(\[[\s\S]*?\]/)?.[0] ?? "";

@@ -8,7 +8,7 @@
 
 import {
   loadBase, isLoaded, baseCards, baseFolders, mutateBase,
-  publishedFrom, prunePlayerCards, cardsInFolder,
+  publishedFrom, prunePlayerCards, cardsInFolder, backupBase, randomHex,
 } from "./store.mjs";
 import { showReveal, showInspect } from "./fx.mjs";
 
@@ -27,11 +27,11 @@ const LF = (k, d) => game.i18n.format(`NPCCARDS.${k}`, d);
 const DEFAULT_TEMPLATES = {
   // Пять старых рамок — тоже объёмные (рендеры по нарисованным картинкам);
   // у серебряной свой набор слоёв: имя «silver» занято чеканной
-  arcane:    { id: "arcane",    file: "assets/cards/card-arcane.png",    builtin: true, relief: "arcane" },
-  adventure: { id: "adventure", file: "assets/cards/card-adventure.png", builtin: true, relief: "adventure" },
-  silver:    { id: "silver",    file: "assets/cards/card-silver.png",    builtin: true, relief: "argent" },
-  divine:    { id: "divine",    file: "assets/cards/card-divine.png",    builtin: true, relief: "divine" },
-  map:       { id: "map",       file: "assets/cards/card-map.png",       builtin: true, relief: "map" },
+  arcane:    { id: "arcane",    file: "assets/cards/relief/base-arcane.webp", builtin: true, relief: "arcane" },
+  adventure: { id: "adventure", file: "assets/cards/relief/base-adventure.webp", builtin: true, relief: "adventure" },
+  silver:    { id: "silver",    file: "assets/cards/relief/base-argent.webp", builtin: true, relief: "argent" },
+  divine:    { id: "divine",    file: "assets/cards/relief/base-divine.webp", builtin: true, relief: "divine" },
+  map:       { id: "map",       file: "assets/cards/relief/base-map.webp", builtin: true, relief: "map" },
   reliefGold:   { id: "reliefGold",   file: "assets/cards/relief/base-gold.webp",   builtin: true, relief: "gold" },
   reliefSilver: { id: "reliefSilver", file: "assets/cards/relief/base-silver.webp", builtin: true, relief: "silver" },
   reliefBronze: { id: "reliefBronze", file: "assets/cards/relief/base-bronze.webp", builtin: true, relief: "bronze" },
@@ -48,9 +48,16 @@ const DARK_INK_TEMPLATES = new Set(["silver", "divine", "map"]);
 const TEXT_PLACES = ["under", "window"];
 const textPlace = (card) => TEXT_PLACES.includes(card.textPlace) ? card.textPlace : "under";
 
+// Список своих рамок нужен каждой карточке при каждой отрисовке — разбираем
+// его только после изменения
+let _customRaw = null, _custom = [];
 function getCustomTemplates() {
-  try { return JSON.parse(getSetting("customTemplates") || "[]"); }
-  catch { return []; }
+  const raw = getSetting("customTemplates") || "[]";
+  if (raw !== _customRaw) {
+    _customRaw = raw;
+    try { _custom = JSON.parse(raw); } catch { _custom = []; }
+  }
+  return _custom;
 }
 
 async function saveCustomTemplates(templates) {
@@ -82,9 +89,7 @@ function tmplSrc(t) {
   return t.file;
 }
 
-function getFilePicker() {
-  return foundry.applications?.apps?.FilePicker?.implementation ?? FilePicker;
-}
+const getFilePicker = () => foundry.applications.apps.FilePicker.implementation;
 
 /**
  * Загружает картинку в папку мира и возвращает путь.
@@ -109,6 +114,43 @@ function getSetting(key) {
 
 function setSetting(key, value) {
   return game.settings.set(MODULE_ID, key, value);
+}
+
+/**
+ * Один раз: арт, который старая версия хранила прямо в карточках и рамках
+ * (base64), переложить в файлы мира. Иначе мегабайты картинок лежат в общей
+ * настройке: их качает каждый клиент при входе и заново при каждой правке.
+ * Не загрузилась — остаётся как была. Прежняя база сохраняется рядом копией.
+ */
+async function moveArtToFiles() {
+  const isData = (v) => /^data:image\//i.test(v ?? "");
+  const toFile = async (url) => {
+    const blob = await (await fetch(url)).blob();
+    const ext = blob.type.split("/")[1].replace("svg+xml", "svg");
+    return uploadImage(new File([blob], randomHex(8) + "." + ext, { type: blob.type }));
+  };
+  const move = async (list, field) => {
+    const paths = new Map();
+    for (const x of list) {
+      if (!isData(x[field])) continue;
+      try { paths.set(x.id, await toFile(x[field])); }
+      catch (err) { console.error("[NPC Cards] картинка не перенесена в файл", x.id, err); }
+    }
+    return paths;
+  };
+  if (baseCards().some(c => isData(c.image))) {
+    await backupBase();
+    const paths = await move(baseCards(), "image");
+    if (paths.size) await mutateBase(getPublishedCards, cards => {
+      for (const c of cards) if (paths.has(c.id) && isData(c.image)) c.image = paths.get(c.id);
+    }, notifyGMs);
+  }
+  const frames = await move(getCustomTemplates(), "dataUrl");
+  if (frames.size) await saveCustomTemplates(getCustomTemplates().map(t => {
+    if (!frames.has(t.id)) return t;
+    const { dataUrl, ...rest } = t;
+    return { ...rest, file: frames.get(t.id), builtin: false };
+  }));
 }
 
 const randomId = (prefix) => prefix + "_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6);
@@ -140,12 +182,21 @@ const notifyGMs = () => {
   if (ids.length) game.socket.emit(SOCKET_EVENT, { type: "npc.storeChanged" }, { recipients: ids });
 };
 
+// Коллекции лежат одной настройкой: две правки разом — и вторая запишет её
+// без первой. Поэтому всё, что их меняет, идёт по одному.
+let _queue = Promise.resolve();
+function serial(fn) {
+  const p = _queue.then(fn);
+  _queue = p.catch(() => {});
+  return p;
+}
+
 /** Изменить базу ГМа и привести общую настройку в соответствие. */
-async function changeBase(fn) {
+const changeBase = (fn) => serial(async () => {
   const result = await mutateBase(getPublishedCards, fn, notifyGMs);
   await syncPublished();
   return result;
-}
+});
 
 /** Папки и раскладка по ним видны только ГМу — общую настройку не трогаем. */
 function changeFolders(fn) {
@@ -155,12 +206,10 @@ function changeFolders(fn) {
 /**
  * В общей настройке — ровно те карточки, что есть у игроков (данные из базы).
  * Заодно из коллекций уходят удалённые карточки и удалённые игроки.
+ * Звать сразу после loadBase или mutateBase: они только что прочли файл.
  */
 async function syncPublished() {
   if (!game.user.isGM || !isLoaded()) return;
-  // Перечитать базу: её мог поменять другой ГМ, а устаревшая копия сняла бы
-  // с игроков его свежие карточки
-  await loadBase(getPublishedCards, { force: true });
   const base = baseCards();
   const pruned = prunePlayerCards(getAllPlayerCards(), base.map(c => c.id), game.users.map(u => u.id));
   if (pruned) await setSetting("playerCards", JSON.stringify(pruned));
@@ -188,13 +237,17 @@ function getPlayerCards(userId) {
 /**
  * Выдать карточку игрокам или забрать у них. Дата выдачи пишется в базу ГМа
  * (её видит только ГМ), порядок в коллекции — порядок получения.
+ * give = null — наоборот к тому, что есть у первого игрока.
+ * Возвращает { give, changed: [id игроков, у кого что-то поменялось] }.
  */
-async function setHolders(cardId, userIds, give) {
+const setHolders = (cardId, userIds, give = null) => serial(async () => {
   const data = getAllPlayerCards();
-  for (const uid of userIds) {
-    let ids = Array.isArray(data[uid]) ? [...data[uid]] : [];
-    if (give) { if (!ids.includes(cardId)) ids.push(cardId); }
-    else ids = ids.filter(id => id !== cardId);
+  const has = (uid) => Array.isArray(data[uid]) && data[uid].includes(cardId);
+  give ??= !has(userIds[0]);
+  const changed = userIds.filter(uid => has(uid) !== give);
+  if (!changed.length) return { give, changed };
+  for (const uid of changed) {
+    const ids = give ? [...(Array.isArray(data[uid]) ? data[uid] : []), cardId] : data[uid].filter(id => id !== cardId);
     if (ids.length) data[uid] = ids; else delete data[uid];
   }
   await setSetting("playerCards", JSON.stringify(data));
@@ -209,7 +262,8 @@ async function setHolders(cardId, userIds, give) {
     c.givenAt = at;
   }, notifyGMs);
   await syncPublished();
-}
+  return { give, changed };
+});
 
 const playersOf = () => game.users.filter(u => !u.isGM);
 const userColor = (u) => u.color?.css ?? String(u.color ?? "#888");
@@ -339,13 +393,12 @@ function buildCardHTML(card) {
     + '<div class="npc-card-name"' + nameSizeStyle + '>' + esc(card.name) + '</div>'
     + descHTML
     + '</div>'
-    + '<div class="npc-card-shine"></div>'
     + '</div>';
 }
 
 /**
  * Объёмная карточка (рамки из Blender). Слои стоят на разной глубине:
- * рубашка сзади, фон окна, арт, рамка (пять рендеров с разным светом —
+ * кромка сзади, фон окна, арт, рамка (пять рендеров с разным светом —
  * при наклоне они сменяют друг друга), подпись, блик. Арт лежит в слое
  * «выхода»: всё, что выше начала арки окна, рисуется поверх рамки.
  * Окно арта того же размера, что у плоских рамок, — сдвиги и масштаб арта совпадают.
@@ -370,7 +423,6 @@ function buildReliefHTML(card, tmpl) {
   return '<div class="npc-card npc-relief" data-card-id="' + esc(card.id) + '" data-template="' + esc(card.template) + '" data-tone="' + tone + '" data-place="' + place + '" data-metal="' + m + '"' + (card.foil ? ' data-foil="1"' : "")
     + '>'
     + '<div class="npc-rl-tilt">'
-    + '<img class="npc-rl-back" src="' + R("back-" + m + ".webp") + '" alt="" draggable="false">'
     + '<div class="npc-rl-edge" style="--z:-1px"></div><div class="npc-rl-edge" style="--z:-2px"></div><div class="npc-rl-edge" style="--z:-3px"></div>'
     + '<img class="npc-rl-base" src="' + R("base-" + m + ".webp") + '" alt="" draggable="false">'
     + '<div class="npc-rl-frame">' + light + '<div class="npc-rl-foil"></div></div>'
@@ -381,12 +433,11 @@ function buildReliefHTML(card, tmpl) {
     + descHTML
     + '</div>'
     + '<div class="npc-rl-glare"></div>'
-    + '<div class="npc-card-shine"></div>'
     + '</div></div>';
 }
 
-/** Наклон объёмных карточек за мышью — один слушатель на весь документ. */
-let _tiltCard = null, _tiltFrame = 0;
+/** Наклон объёмных карточек за мышью — один слушатель на окно. */
+let _tiltCard = null, _tiltFrame = 0, _tiltX = 0, _tiltY = 0;
 function setTilt(el, nx, ny) {
   const s = el.style;
   s.setProperty("--ry", (nx * 14).toFixed(2) + "deg");
@@ -401,21 +452,25 @@ function setTilt(el, nx, ny) {
 function onTiltMove(e) {
   const el = e.target?.closest?.(".npc-relief");
   // В Мастерской карточку двигают мышью — там она стоит ровно
-  // В показе и осмотре наклоном правит fx.mjs
-  const card = el && !el.closest(".npc-stage, .npc-rv, .npc-ins") ? el : null;
-  if (_tiltCard && _tiltCard !== card) { setTilt(_tiltCard, 0, 0); _tiltCard = null; }
+  const card = el && !el.closest(".npc-stage") ? el : null;
+  if (_tiltCard && _tiltCard !== card) resetTilt();
   if (!card) return;
   _tiltCard = card;
+  _tiltX = e.clientX; _tiltY = e.clientY;
   if (_tiltFrame) return;
-  const { clientX, clientY } = e;
-  _tiltFrame = requestAnimationFrame(() => {
+  // rAF окна, в котором карточка: вынесенное окно живёт своей жизнью
+  _tiltFrame = card.ownerDocument.defaultView.requestAnimationFrame(() => {
     _tiltFrame = 0;
-    if (!card.isConnected) return;
-    const r = card.getBoundingClientRect();
-    const nx = Math.max(-1, Math.min(1, (clientX - r.left) / r.width * 2 - 1));
-    const ny = Math.max(-1, Math.min(1, (clientY - r.top) / r.height * 2 - 1));
-    setTilt(card, nx, ny);
+    if (!_tiltCard?.isConnected) { _tiltCard = null; return; }
+    const r = _tiltCard.getBoundingClientRect();
+    const nx = Math.max(-1, Math.min(1, (_tiltX - r.left) / r.width * 2 - 1));
+    const ny = Math.max(-1, Math.min(1, (_tiltY - r.top) / r.height * 2 - 1));
+    setTilt(_tiltCard, nx, ny);
   });
+}
+function resetTilt() {
+  if (_tiltCard) setTilt(_tiltCard, 0, 0);
+  _tiltCard = null;
 }
 
 /** Карточка в рамке нужного размера: сама она всегда 300×384, размер — масштабом. */
@@ -453,8 +508,8 @@ function showCardReveal(card) {
 }
 
 /** Игрок рассматривает карточку из коллекции; info — сразу оборотом с текстом ГМа. */
-function inspectCard(card, info) {
-  showInspect(card, info, fxOpts(card));
+function inspectCard(card, info, doc) {
+  showInspect(card, info, { ...fxOpts(card), doc });
 }
 
 // ── Окно ─────────────────────────────────────────────────────────────────────
@@ -496,6 +551,15 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
   _selectedCardId = null;
   _draft = null;         // карточка в Мастерской (несохранённая правка)
   _dragId = null;
+  _clean = "";           // черновик в том виде, в каком его открыли
+  _saving = false;
+  _pending = new Set();  // плитки игроков, по которым выдача ещё идёт
+
+  async _onFirstRender(context, options) {
+    await super._onFirstRender(context, options);
+    this.element.addEventListener("pointermove", onTiltMove, { passive: true });
+    this.element.addEventListener("pointerleave", resetTilt);
+  }
 
   async _renderHTML() {
     const div = document.createElement("div");
@@ -508,8 +572,15 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
     // Сохранить прокрутку списков: выбор карточки перерисовывает окно
     const scroll = {};
     content.querySelectorAll("[data-scroll]").forEach(s => { scroll[s.dataset.scroll] = s.scrollTop; });
-    content.innerHTML = "";
-    content.appendChild(result);
+    // и место ввода в поиске: окно перерисовывается и само, пока в нём печатают
+    const typing = content.ownerDocument.activeElement;
+    const caret = typing?.id === "npc-search" && content.contains(typing) ? [typing.selectionStart, typing.selectionEnd] : null;
+    content.replaceChildren(result);
+    if (caret) {
+      const search = content.querySelector("#npc-search");
+      search?.focus();
+      search?.setSelectionRange(...caret);
+    }
     content.querySelectorAll("[data-scroll]").forEach(s => {
       if (scroll[s.dataset.scroll] != null) s.scrollTop = scroll[s.dataset.scroll];
     });
@@ -524,7 +595,7 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
   }
 
   _onClose(options) {
-    super._onClose?.(options);
+    super._onClose(options);
     // Игрок: всё, что было в коллекции при закрытии, больше не «новое»
     if (!game.user.isGM) markSeen(getPlayerCards(game.user.id));
   }
@@ -670,7 +741,7 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
   // ── Мастерская ──
 
   _buildWorkshop() {
-    if (!this._draft) this._draft = newDraft(this._folder);
+    if (!this._draft) this._openDraft(newDraft(this._folder));
     const d = this._draft;
     const folders = baseFolders().sort((a, b) => a.name.localeCompare(b.name, game.i18n.lang));
     const templates = getTemplates();
@@ -815,7 +886,7 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
     // Левая кнопка — рассмотреть, правая — сразу оборотом с текстом ГМа
     const open = (card, info) => {
       const found = getPublishedCards().find(c => c.id === card.dataset.cardId);
-      if (found) inspectCard(found, info);
+      if (found) inspectCard(found, info, card.ownerDocument);
     };
     el.querySelectorAll(".npc-pcell .npc-card").forEach(card => {
       card.addEventListener("click", () => open(card, false));
@@ -832,11 +903,7 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
   }
 
   _activateDeck(el) {
-    el.querySelector("#npc-new-card")?.addEventListener("click", () => {
-      this._draft = newDraft(this._folder);
-      this._view = "edit";
-      this.render();
-    });
+    el.querySelector("#npc-new-card")?.addEventListener("click", () => this._startDraft(newDraft(this._folder)));
 
     el.querySelectorAll("[data-filter]").forEach(b => b.addEventListener("click", () => {
       this._filter = b.dataset.filter;
@@ -926,12 +993,33 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
 
   // ── Действия картотеки ──
 
+  _openDraft(draft) {
+    this._draft = draft;
+    this._clean = JSON.stringify(draft);
+  }
+
+  /** Открыть карточку в Мастерской; о несохранённой прежней — спросить. */
+  async _startDraft(draft) {
+    const old = this._draft;
+    if (old && draft.id && old.id === draft.id) { /* та же карточка — продолжить правку */ }
+    else {
+      if (old && JSON.stringify(old) !== this._clean) {
+        const drop = await foundry.applications.api.DialogV2.confirm({
+          window: { title: L("Workshop") },
+          content: "<p>" + LF("ConfirmDropDraft", { name: esc(old.name || L("DefaultName")) }) + "</p>",
+        });
+        if (!drop) return;
+      }
+      this._openDraft(draft);
+    }
+    this._view = "edit";
+    this.render();
+  }
+
   _editCard(id) {
     const card = getAllCards().find(c => c.id === id);
     if (!card) return ui.notifications.warn(L("CardGone"));
-    this._draft = { ...DRAFT_DEFAULTS, ...structuredClone(card), folder: card.folder ?? "", textTone: card.textTone ?? "auto" };
-    this._view = "edit";
-    this.render();
+    return this._startDraft({ ...DRAFT_DEFAULTS, ...structuredClone(card), folder: card.folder ?? "", textTone: card.textTone ?? "auto" });
   }
 
   async _deleteCard(id) {
@@ -948,29 +1036,32 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
       ui.notifications.error(LF("BaseSaveFailed", { error: err.message }));
     }
     if (this._selectedCardId === id) this._selectedCardId = null;
-    this.render();
+    scheduleRerender();
   }
 
-  async _giveTo(cardId, userId) {
-    if (getPlayerCards(userId).includes(cardId)) return;
-    await this._toggleHolder(cardId, userId);
+  /** Карточку бросили на игрока: выдать, если её у него нет. */
+  _giveTo(cardId, userId) {
+    this._selectedCardId = cardId;
+    return this._toggleHolder(cardId, userId, true);
   }
 
-  async _toggleHolder(cardId, userId) {
+  async _toggleHolder(cardId, userId, give = null) {
     const card = getAllCards().find(c => c.id === cardId);
     const user = game.users.get(userId);
     if (!card || !user) return ui.notifications.warn(L("CardGone"));
-    const has = getPlayerCards(userId).includes(cardId);
-    try { await setHolders(cardId, [userId], !has); }
+    // Второй щелчок по той же плитке, пока первый не записан, отменил бы выдачу
+    const key = cardId + "|" + userId;
+    if (this._pending.has(key)) return;
+    this._pending.add(key);
+    let res;
+    try { res = await setHolders(cardId, [userId], give); }
     catch (err) { return ui.notifications.error(LF("BaseSaveFailed", { error: err.message })); }
-    if (has) ui.notifications.info(LF("TakenFrom", { name: esc(card.name), user: esc(user.name) }));
-    else {
-      // Данные карточки уходят только этому игроку
-      game.socket.emit(SOCKET_EVENT, { type: "receiveCard", cardId, userId, card: publicCard(card) }, { recipients: [userId] });
-      ui.notifications.info(LF("GivenToPlayer", { name: esc(card.name), user: esc(user.name) }));
-    }
-    this._selectedCardId = cardId;
-    this.render();
+    finally { this._pending.delete(key); scheduleRerender(); }
+    if (!res.changed.length) return;
+    if (!res.give) return ui.notifications.info(LF("TakenFrom", { name: esc(card.name), user: esc(user.name) }));
+    // Данные карточки уходят только этому игроку
+    game.socket.emit(SOCKET_EVENT, { type: "receiveCard", cardId, userId, card: publicCard(card) }, { recipients: [userId] });
+    ui.notifications.info(LF("GivenToPlayer", { name: esc(card.name), user: esc(user.name) }));
   }
 
   async _giveAll(cardId) {
@@ -978,13 +1069,13 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
     if (!card) return ui.notifications.warn(L("CardGone"));
     const players = playersOf();
     if (!players.length) return ui.notifications.warn(L("NoPlayers"));
-    const fresh = players.filter(u => !getPlayerCards(u.id).includes(cardId));
-    try { await setHolders(cardId, players.map(u => u.id), true); }
+    let res;
+    try { res = await setHolders(cardId, players.map(u => u.id), true); }
     catch (err) { return ui.notifications.error(LF("BaseSaveFailed", { error: err.message })); }
-    const ids = fresh.filter(u => u.active).map(u => u.id);
+    finally { scheduleRerender(); }
+    const ids = res.changed.filter(id => game.users.get(id)?.active);
     if (ids.length) game.socket.emit(SOCKET_EVENT, { type: "receiveCard", cardId, userId: null, card: publicCard(card) }, { recipients: ids });
     ui.notifications.info(LF("GivenToAll", { name: esc(card.name) }));
-    this.render();
   }
 
   /** Показать карточку, не выдавая её: данные уходят только адресатам. */
@@ -1006,7 +1097,7 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
         if (folderId === "none") delete c.folder; else c.folder = folderId;
       });
     } catch (err) { return ui.notifications.error(LF("BaseSaveFailed", { error: err.message })); }
-    this.render();
+    scheduleRerender();
   }
 
   async _promptFolderName(title, value = "") {
@@ -1024,7 +1115,7 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
     const id = randomId("f");
     try { await changeFolders((cards, folders) => { folders.push({ id, name }); }); }
     catch (err) { return ui.notifications.error(LF("BaseSaveFailed", { error: err.message })); }
-    this.render();
+    scheduleRerender();
   }
 
   async _renameFolder(id) {
@@ -1034,7 +1125,7 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
     if (!name || name === folder.name) return;
     try { await changeFolders((cards, folders) => { const f = folders.find(x => x.id === id); if (f) f.name = name; }); }
     catch (err) { return ui.notifications.error(LF("BaseSaveFailed", { error: err.message })); }
-    this.render();
+    scheduleRerender();
   }
 
   async _deleteFolder(id) {
@@ -1052,7 +1143,7 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
       });
     } catch (err) { return ui.notifications.error(LF("BaseSaveFailed", { error: err.message })); }
     if (this._folder === id) this._folder = "all";
-    this.render();
+    scheduleRerender();
   }
 
   // ── Мастерская: слушатели ──
@@ -1090,12 +1181,13 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
     };
 
     // Сдвиг мышью: карточка в Мастерской увеличена, поэтому делим на масштаб.
-    // Слушатели на document живут только на время перетаскивания.
+    // Слушатели на документе окна живут только на время перетаскивания.
     const makeDraggable = (node, onMove) => {
       node.addEventListener("mousedown", (e) => {
         if (e.button !== 0) return;
         e.preventDefault();
         let sx = e.clientX, sy = e.clientY;
+        const doc = node.ownerDocument;
         node.style.cursor = "grabbing";
         const move = (ev) => {
           onMove((ev.clientX - sx) / STAGE_SCALE, (ev.clientY - sy) / STAGE_SCALE);
@@ -1103,11 +1195,11 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
         };
         const up = () => {
           node.style.cursor = "grab";
-          document.removeEventListener("mousemove", move);
-          document.removeEventListener("mouseup", up);
+          doc.removeEventListener("mousemove", move);
+          doc.removeEventListener("mouseup", up);
         };
-        document.addEventListener("mousemove", move);
-        document.addEventListener("mouseup", up);
+        doc.addEventListener("mousemove", move);
+        doc.addEventListener("mouseup", up);
       });
     };
 
@@ -1143,8 +1235,14 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
     const desc = el.querySelector("#npc-f-desc");
     const image = el.querySelector("#npc-f-image");
     const cnt = el.querySelector("#npc-f-cnt");
-    name?.addEventListener("input", () => { d.name = name.value; redraw(); });
-    desc?.addEventListener("input", () => { d.desc = desc.value; if (cnt) cnt.textContent = desc.value.length; redraw(); });
+    // Буквы меняем на месте: сборка карточки заново дёргала бы арт на каждой
+    const retext = () => {
+      const p = previewCard(d);
+      stage.querySelector(".npc-card-name").textContent = p.name;
+      stage.querySelector(".npc-card-desc").textContent = p.desc;
+    };
+    name?.addEventListener("input", () => { d.name = name.value; retext(); });
+    desc?.addEventListener("input", () => { d.desc = desc.value; if (cnt) cnt.textContent = desc.value.length; retext(); });
     // Текст оборота на карточке в Мастерской не виден — без перерисовки
     const lore = el.querySelector("#npc-f-lore"), lcnt = el.querySelector("#npc-f-lcnt");
     lore?.addEventListener("input", () => { d.lore = lore.value; if (lcnt) lcnt.textContent = lore.value.length; });
@@ -1153,9 +1251,9 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
       const FP = getFilePicker();
       new FP({
         type: "image",
-        current: d.image || "",
+        current: /^data:/i.test(d.image) ? "" : d.image || "",
         callback: (path) => { d.image = path; if (image) image.value = path; redraw(); },
-      }).render(true);
+      }).render({ force: true });
     });
     el.querySelector("#npc-f-folder")?.addEventListener("change", (e) => { d.folder = e.target.value; });
     el.querySelectorAll(".npc-radio [data-tone]").forEach(b => b.addEventListener("click", () => {
@@ -1230,6 +1328,8 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
     const d = this._draft;
     const name = d.name.trim();
     if (!name) return ui.notifications.warn(L("EnterName"));
+    if (this._saving) return; // второй щелчок сохранил бы новую карточку дважды
+    this._saving = true;
     const data = {
       name,
       desc: d.desc.trim(),
@@ -1258,11 +1358,13 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
       });
     } catch (err) {
       return ui.notifications.error(LF("BaseSaveFailed", { error: err.message }));
-    }
+    } finally { this._saving = false; }
     if (outcome === "updated") ui.notifications.info(LF("CardUpdated", { name: esc(name) }));
     else if (outcome === "gone") ui.notifications.warn(LF("CardGoneSavedNew", { name: esc(name) }));
     else ui.notifications.info(LF("CardSaved", { name: esc(name) }));
 
+    // Пока шло сохранение, в Мастерской могли открыть другую карточку
+    if (this._draft !== d) return scheduleRerender();
     // Вернуться в картотеку и показать сохранённую карточку
     this._selectedCardId = outcome === "updated" ? editingId : newId;
     const folder = d.folder || "none";
@@ -1334,7 +1436,7 @@ function cardFromPacket(data) {
 
 function handleSocket(data, senderId) {
   // senderId подставляет сервер: карточки показывает только ГМ.
-  if (!data || !game.users.get(senderId)?.isGM) return;
+  if (!game.ready || !data || !game.users.get(senderId)?.isGM) return; // пришедшее во время загрузки ядро повторит
   if (data.type === "npc.storeChanged") {
     if (!game.user.isGM) return;
     loadBase(getPublishedCards, { force: true })
@@ -1390,54 +1492,44 @@ Hooks.once("init", () => {
   client("seenCards", String, "{}");
 });
 
-// ── Toolbar button (v13/v14: getSceneControlButtons hook) ────────────────────
+// ── Кнопка и открытие окна ───────────────────────────────────────────────────
 
 let _npcCardsAppInstance = null;
 
 function openCardsApp() {
   if (_npcCardsAppInstance?.rendered) {
-    _npcCardsAppInstance.bringToFront?.() ?? _npcCardsAppInstance.element?.focus();
+    // без перерисовки: в Мастерской может быть несохранённая правка
+    const app = _npcCardsAppInstance;
+    app.maximize().then(() => app.bringToFront());
     return;
   }
   _npcCardsAppInstance = new NPCCardsApp();
-  _npcCardsAppInstance.render(true);
+  _npcCardsAppInstance.render({ force: true });
 }
 
-/**
- * Register our button as a tool inside the standard "tokens" scene control.
- * This is the proper v13/v14 API: Foundry manages layout, position, and
- * re-rendering, so the button never "drifts" when the user switches tools.
- */
 Hooks.on("getSceneControlButtons", (controls) => {
   if (game.modules.get("burnhub")?.active) return; // с BurnHub кнопка в папке 🔥 Burn; без него — своя (видна всем)
-  // v13+: controls is an object keyed by control name. Add our tool to
-  // the "tokens" layer because every user (GM and players) has it.
-  const target = controls.tokens ?? controls.token ?? Object.values(controls)[0];
-  if (!target) return;
-
-  // Ensure tools container exists and is the v13 object shape.
-  if (!target.tools || Array.isArray(target.tools)) {
-    target.tools = target.tools ? Object.fromEntries((target.tools).map(t => [t.name, t])) : {};
-  }
-
-  target.tools["npc-cards-open"] = {
+  if (!controls.tokens?.tools) return; // слой токенов есть и у ГМа, и у игроков
+  controls.tokens.tools["npc-cards-open"] = {
     name: "npc-cards-open",
     title: "NPCCARDS.ToolTitle",
     icon: "fas fa-id-card",
     button: true,
     visible: true,
-    onChange: (event, active) => openCardsApp(),
-    onClick: () => openCardsApp(),
+    onChange: () => openCardsApp(),
   };
 });
 
+Hooks.once("setup", () => game.socket.on(SOCKET_EVENT, handleSocket));
+
 Hooks.once("ready", () => {
-  game.socket.on(SOCKET_EVENT, handleSocket);
-  document.addEventListener("pointermove", onTiltMove, { passive: true });
   // Первый вход ГМа после обновления: перенести базу в файл и оставить
   // в общей настройке только выданные карточки
-  if (game.user.isGM && game.users.activeGM?.isSelf) ensureBase().then(ok => ok && syncPublished());
-  console.log("[NPC Cards] Module ready ✦");
+  if (game.user.isActiveGM) serial(async () => {
+    if (!await ensureBase()) return;
+    await moveArtToFiles();
+    await syncPublished();
+  }).catch(err => console.error("[NPC Cards] подготовка базы", err));
 });
 
 // ─── Экспорт для картотеки Cinema (scripts/catalog.js) ───

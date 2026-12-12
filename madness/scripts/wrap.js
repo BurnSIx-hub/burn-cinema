@@ -60,7 +60,7 @@ function colorOf(hex) {
 /** Наложить облик на подготовленные данные токена. */
 function applyLook(doc) {
   const entry = lookForDoc(doc);
-  if (!entry) { LOOKED.delete(doc); return; }
+  if (!entry) { if (LOOKED.size) LOOKED.delete(doc); return; }
   const k = entry.look ?? {};
   const tex = doc.texture;
   const ring = doc.ring;
@@ -87,11 +87,17 @@ function applyLook(doc) {
     if (k.tint) tex.tint = colorOf(k.tint) ?? tex.tint;
   }
   if ((k.alpha ?? 1) !== 1) doc.alpha = doc.alpha * k.alpha;
-  LOOKED.set(doc, lookSig(entry));
+  // Копию для перетаскивания не запоминаем: превью исчезнет, а она осталась бы здесь навсегда.
+  const own = doc.parent?.tokens?.get(doc.id);
+  if (!own || own === doc) LOOKED.set(doc, lookSig(entry));
 }
 
 function tokenDocPrepareData(wrapped, ...args) {
+  const lazy = this.isLazyDelta;
   const r = wrapped(...args);
+  // У несвязанного токена ядро по дороге создаёт ActorDelta и готовит документ ещё
+  // раз — облик уже лежит, второй раз возвёл бы масштаб и прозрачность в квадрат.
+  if (lazy && !this.isLazyDelta) return r;
   try {
     applyLook(this);
   } catch (err) {
@@ -102,7 +108,11 @@ function tokenDocPrepareData(wrapped, ...args) {
 
 /* ------------------------------ Видимость -------------------------------- */
 
+/* Видимость Foundry пересчитывает на каждом кадре движения — без видений выходим сразу. */
+const noSwaps = () => !OV.hide.size && !OV.show.size;
+
 function tokenIsVisible(wrapped, ...args) {
+  if (noSwaps()) return wrapped(...args);
   const key = keyOf(this);
   if (OV.hide.has(key) && !this.controlled && !this.isPreview) {
     wrapped(...args); // побочный эффект оригинала (сброс detectionFilter)
@@ -112,7 +122,7 @@ function tokenIsVisible(wrapped, ...args) {
   if (r || !OV.show.has(key) || this.isPreview) return r;
   // Призрак: ведём себя так, будто токен не скрыт, но зрение уважаем —
   // за стеной цель его не увидит.
-  if (!canvas.visibility?.tokenVision) return true;
+  if (!canvas.visibility?.tokenVision) return !this._testCulled();
   return canvas.visibility.testVisibility(this.document.getVisibilityTestPoints(), { tolerance: 0, object: this });
 }
 
@@ -121,6 +131,7 @@ function tokenIsVisible(wrapped, ...args) {
  * песочнице). Поэтому правим итог собственного Tile#_refreshVisibility. */
 function tileRefreshVisibility(wrapped, ...args) {
   const r = wrapped(...args);
+  if (noSwaps()) return r;
   const key = keyOf(this);
   let v = null;
   if (OV.hide.has(key) && !this.controlled && !this.isPreview) v = false;
@@ -135,8 +146,8 @@ function tileRefreshVisibility(wrapped, ...args) {
 /* TokenDocument#prepareBaseData у игрока делает скрытому токену
  * alpha = 0 (у ГМ — 0.5). Призраку возвращаем исходную прозрачность. */
 function phantomTokenAlpha(token) {
-  if (!token.mesh || !OV.show.has(keyOf(token))) return;
-  token.mesh.alpha = token.alpha * (token.document._source?.alpha ?? 1);
+  if (!OV.show.size || !token.mesh || !OV.show.has(keyOf(token))) return;
+  token.mesh.alpha = token.alpha * (token.document._source?.alpha ?? 1) * (lookForDoc(token.document)?.look?.alpha ?? 1);
   token.mesh.hidden = false;
 }
 
@@ -148,7 +159,7 @@ function tokenRefreshState(wrapped, ...args) {
 
 function tileRefreshState(wrapped, ...args) {
   const r = wrapped(...args);
-  if (this.mesh && OV.show.has(keyOf(this))) {
+  if (OV.show.size && this.mesh && OV.show.has(keyOf(this))) {
     // Штатно скрытый тайл рисуется с alpha × 0.5 — призраку это не нужно.
     this.mesh.alpha = this.alpha;
     this.mesh.hidden = false;

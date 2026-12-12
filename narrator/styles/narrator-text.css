@@ -4,32 +4,9 @@
 
 /* ---- Custom Fonts ---- */
 @font-face {
-  font-family: "Alegreya";
-  src: url("../fonts/Alegreya/Alegreya-Regular.ttf") format("truetype");
-  font-weight: 400;
-  font-style: normal;
-}
-@font-face {
-  font-family: "Alegreya";
-  src: url("../fonts/Alegreya/Alegreya-Italic.ttf") format("truetype");
-  font-weight: 400;
-  font-style: italic;
-}
-@font-face {
-  font-family: "Alegreya";
-  src: url("../fonts/Alegreya/Alegreya-Bold.ttf") format("truetype");
-  font-weight: 700;
-  font-style: normal;
-}
-@font-face {
   font-family: "Caveat";
   src: url("../fonts/Caveat/Caveat-Regular.ttf") format("truetype");
   font-weight: 400;
-}
-@font-face {
-  font-family: "Caveat";
-  src: url("../fonts/Caveat/Caveat-Bold.ttf") format("truetype");
-  font-weight: 700;
 }
 @font-face {
   font-family: "Pacifico";
@@ -55,59 +32,10 @@
   line-height: 1.35;
   white-space: pre-wrap;
   word-break: break-word;
-  transition: opacity 0s;
   padding: 0 12px;
   display: block;
   /* Ensure transform-origin is correct for centering */
   transform-origin: center center;
-}
-
-/* Position presets — handled via inline style from JS */
-
-/* Animations */
-@keyframes narrator-fadein {
-  from { opacity: 0; }
-  to   { opacity: var(--narrator-opacity, 1); }
-}
-@keyframes narrator-fadeout {
-  from { opacity: var(--narrator-opacity, 1); }
-  to   { opacity: 0; }
-}
-@keyframes narrator-scalein {
-  from { opacity: 0; transform: scale(0.85); }
-  to   { opacity: var(--narrator-opacity, 1); transform: scale(1); }
-}
-@keyframes narrator-scaleout {
-  from { opacity: var(--narrator-opacity, 1); transform: scale(1); }
-  to   { opacity: 0; transform: scale(0.85); }
-}
-@keyframes narrator-slidein-top {
-  from { opacity: 0; transform: translateY(-40px); }
-  to   { opacity: var(--narrator-opacity, 1); transform: translateY(0); }
-}
-@keyframes narrator-slideout-top {
-  from { opacity: var(--narrator-opacity, 1); transform: translateY(0); }
-  to   { opacity: 0; transform: translateY(-40px); }
-}
-@keyframes narrator-slidein-bottom {
-  from { opacity: 0; transform: translateY(40px); }
-  to   { opacity: var(--narrator-opacity, 1); transform: translateY(0); }
-}
-@keyframes narrator-slideout-bottom {
-  from { opacity: var(--narrator-opacity, 1); transform: translateY(0); }
-  to   { opacity: 0; transform: translateY(40px); }
-}
-
-/* ============================================
-   TOOLBAR BUTTON
-   ============================================ */
-#narrator-text-tool-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-#narrator-text-tool-btn i {
-  font-size: 1.1em;
 }
 
 /* ============================================
@@ -236,48 +164,6 @@
   color: #c9a84c;
   min-width: 28px;
   text-align: right;
-}
-
-/* Position grid */
-.narrator-pos-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
-  margin-bottom: 8px;
-}
-.narrator-pos-btn {
-  background: #111126;
-  border: 1px solid #3a2e1e;
-  color: #8a7a6a;
-  border-radius: 4px;
-  padding: 6px 2px;
-  font-size: 0.67rem;
-  cursor: pointer;
-  text-align: center;
-  transition: all 0.15s;
-  line-height: 1.2;
-}
-.narrator-pos-btn:hover {
-  background: #1e1e3a;
-  color: #c9a84c;
-  border-color: #5a4a2e;
-}
-.narrator-pos-btn.selected {
-  background: #2a1e0e;
-  color: #c9a84c;
-  border-color: #c9a84c;
-}
-
-/* Custom pos row */
-.narrator-custom-pos {
-  display: none;
-  gap: 8px;
-}
-.narrator-custom-pos.visible {
-  display: flex;
-}
-.narrator-custom-pos .narrator-field {
-  flex: 1;
 }
 
 /* Checkboxes */
@@ -479,12 +365,6 @@
 /* ============================================
    STACK MODE STYLES
    ============================================ */
-.narrator-stack-toggle-row {
-  padding: 8px 0 10px;
-  border-bottom: 1px solid #3a2e1e;
-  margin-bottom: 10px;
-}
-
 .narrator-stack-item {
   background: #0e0e1e;
   border: 1px solid #3a2e1e;
@@ -532,25 +412,6 @@
   margin-bottom: 0;
 }
 
-.narrator-stack-text {
-  width: 100%;
-  background: #111126;
-  border: 1px solid #3a2e1e;
-  color: #e0d6c8;
-  border-radius: 4px;
-  padding: 5px 8px;
-  font-size: 0.85rem;
-  font-family: inherit;
-  box-sizing: border-box;
-  resize: vertical;
-  min-height: 55px;
-  line-height: 1.4;
-}
-.narrator-stack-text:focus {
-  outline: none;
-  border-color: #c9a84c;
-  box-shadow: 0 0 0 2px rgba(201,168,76,0.15);
-}
 
 .narrator-add-item-btn {
   width: 100%;

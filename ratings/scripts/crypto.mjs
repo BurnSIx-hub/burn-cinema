@@ -16,6 +16,8 @@ export const SECRET_SETTING = "secretKey"; // client scope, GM's browser only
 let _cachedKey = null; // CryptoKey, cached per session
 
 const subtle = globalThis.crypto?.subtle;
+/** Браузер даёт шифрование только по https и на localhost. */
+export const canEncrypt = !!subtle;
 
 /* --------------------------------------------------------------- base64 io -- */
 
@@ -40,15 +42,14 @@ export function getKeyString() {
   return game.settings.get(MODULE_ID, SECRET_SETTING) ?? "";
 }
 
-/** Import (or replace) the key from a base64 string. GM only. */
+/**
+ * Import (or replace) the key from a base64 string. GM only.
+ * Throws on a truncated or foreign string: the working key must survive a typo.
+ */
 export async function setKeyString(b64) {
-  await game.settings.set(MODULE_ID, SECRET_SETTING, b64 ?? "");
-  _cachedKey = null; // force re-import on next use
-}
-
-/** True once a key exists on this machine. */
-export function hasKey() {
-  return !!getKeyString();
+  const key = await subtle.importKey("raw", b64ToBuf(b64), { name: "AES-GCM" }, true, ["encrypt", "decrypt"]);
+  await game.settings.set(MODULE_ID, SECRET_SETTING, b64);
+  _cachedKey = key;
 }
 
 /**
@@ -92,7 +93,7 @@ export async function encryptJSON(value) {
  */
 export async function decryptJSON(blob) {
   if (!subtle || !blob || typeof blob !== "string" || !blob.includes(".")) return null;
-  if (!hasKey()) return null;
+  if (!getKeyString()) return null;
   try {
     const [ivB64, cipherB64] = blob.split(".");
     const key = await getKey();

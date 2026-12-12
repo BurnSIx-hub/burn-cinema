@@ -1,9 +1,9 @@
 /** Module entry: settings, scene control button, socket wiring, public API. */
 
-import { MODULE_ID, SETTING_CHAPTERS, SETTING_CRITERIA, SETTING_MYVOTES, migrateLegacy, i18n } from "./store.mjs";
+import { MODULE_ID, SETTING_CHAPTERS, SETTING_CRITERIA, SETTING_MYVOTES, migrateLegacy, getOpenChapter, getMyVote, i18n } from "./store.mjs";
 import { SECRET_SETTING } from "./crypto.mjs";
 import { ManagerApp } from "./manager-app.mjs";
-import { openVoteDialog } from "./vote-app.mjs";
+import { openVoteDialog, closeVoteDialog } from "./vote-app.mjs";
 import { wireSocket } from "./socket.mjs";
 
 // i18nInit (not init): translations are loaded here, so setting labels resolve.
@@ -51,30 +51,27 @@ Hooks.on("getSceneControlButtons", (controls) => {
     icon: "fa-solid fa-clapperboard",
     button: true,
     order: 100,
-    onChange: () => ManagerApp.open(), // v13+
-    onClick: () => ManagerApp.open()   // v12
+    onChange: () => ManagerApp.open()
   };
-
-  if (Array.isArray(controls)) {
-    const control = controls.find((c) => c.name === "notes" || c.name === "token");
-    control?.tools?.push(tool);
-  } else {
-    const control = controls.notes ?? controls.tokens ?? controls.token ?? Object.values(controls)[0];
-    if (control?.tools) control.tools[tool.name] = tool;
-  }
+  const control = controls.notes ?? controls.tokens;
+  if (control?.tools) control.tools[tool.name] = tool;
 });
 
-// When the GM's write to the chapters setting propagates, refresh open windows
-// so players' averages update even if a socket "refresh" raced ahead of the sync.
-Hooks.on("updateSetting", (setting) => {
+// Запись глав приходит всем клиентам — по ней и обновляется открытое окно.
+for (const hook of ["createSetting", "updateSetting"]) Hooks.on(hook, (setting) => {
   if (setting?.key === `${MODULE_ID}.${SETTING_CHAPTERS}`) ManagerApp.refresh();
 });
 
+Hooks.once("setup", () => wireSocket({ open: openVoteDialog, close: closeVoteDialog }));
+
 Hooks.once("ready", async () => {
-  wireSocket({
-    openVoteDialog,
-    refreshApps: () => ManagerApp.refresh()
-  });
+  (game.burnCinema ??= {}).openRatings = () => ManagerApp.open(); // для картотеки Cinema (scripts/catalog.js)
+
+  // Зашёл или перезагрузился, когда голосование уже идёт: команда открыть окно прошла без него.
+  if (!game.user.isGM) {
+    const ch = getOpenChapter();
+    if (ch && !getMyVote(ch.id)) openVoteDialog(ch.id);
+  }
 
   // Encrypt any legacy plaintext votes on the GM's first load of this version.
   if (game.user.isGM) {
@@ -84,18 +81,4 @@ Hooks.once("ready", async () => {
       console.error(`${MODULE_ID} | migration failed`, err);
     }
   }
-
-  const mod = game.modules.get(MODULE_ID);
-  if (mod) {
-    mod.api = {
-      open: () => ManagerApp.open(),
-      openVote: (chapterId) => openVoteDialog(chapterId)
-    };
-  }
-  console.info(`${MODULE_ID} | Ready (v${mod?.version ?? "?"})`);
-});
-
-// ─── Экспорт для картотеки Cinema (scripts/catalog.js) ───
-Hooks.once("ready", () => {
-  (game.burnCinema ??= {}).openRatings = () => ManagerApp.open();
 });

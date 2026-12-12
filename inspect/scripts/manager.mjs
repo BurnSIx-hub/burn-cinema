@@ -168,7 +168,10 @@ class InspectManager extends ApplicationV2 {
   }
 
   _replaceHTML(result, content) {
+    const top = content.querySelector(".bim-list")?.scrollTop ?? 0;
     content.innerHTML = result;
+    const list = content.querySelector(".bim-list");
+    if (list) list.scrollTop = top;
     content.querySelectorAll("[data-tool]").forEach((b) => b.addEventListener("click", () => this.#tool(b.dataset.tool)));
     content.querySelectorAll(".bim-row [data-act]").forEach((a) => a.addEventListener("click", (ev) => {
       const row = ev.currentTarget.closest(".bim-row");

@@ -2,10 +2,10 @@
 
 import { MODULE_ID, FLAG, newKey, isKey, randomHex, normalizeRecord, normalizeItem, rarityOf } from "./logic.mjs";
 import { planScatter, suggestBudget, worth, difficultyOf, typeOf, TYPES, HARVEST_IMG } from "./scatter-logic.mjs";
-import { loadStore, getRecord, mutate } from "./store.mjs";
+import { loadStore, getRecord, mutate, inTurn } from "./store.mjs";
 import { drawAllBadges } from "./badge.mjs";
 import { dragByBody } from "./drag.mjs";
-import { isLootable, isDead, syncFlag } from "./main.mjs";
+import { isLootable, flagChanges, QUIET } from "./main.mjs";
 
 const { ApplicationV2 } = foundry.applications.api;
 const L = (k) => game.i18n.localize(`BURNLOOT.${k}`);
@@ -72,7 +72,7 @@ const itemPacks = () => game.packs.filter((p) => p.documentName === "Item" && p.
 
 /** По умолчанию — наборы снаряжения; служебные наборы модулей автоматизации не берём. */
 function defaultPacks() {
-  const good = itemPacks().filter((p) => /(^|\.)(items|equipment24?|goods|tradegoods|misc)$/i.test(p.collection)
+  const good = itemPacks().filter((p) => /(^|\.)(items|equipment(24)?|goods|tradegoods|misc)$/i.test(p.collection)
     && !/^(chris-premades|gambits-premades|midi-qol|dnd5e-animations|paracuiz)/.test(p.collection));
   const own = good.filter((p) => !p.collection.startsWith("dnd5e."));
   // Одного тематического набора мало — тогда добавляем набор системы.
@@ -80,10 +80,13 @@ function defaultPacks() {
   return (rich ? own : good).map((p) => p.collection);
 }
 
+const NO_PACKS = "-";
 function savedPacks() {
   const list = game.settings.get(MODULE_ID, "lootPacks");
-  const ok = (Array.isArray(list) ? list : []).filter((c) => game.packs.has(c));
-  return ok.length ? ok : defaultPacks();
+  // Пустой список — «ничего не выбирал»; снятые все галочки хранятся как ["-"].
+  if (!Array.isArray(list) || !list.length) return defaultPacks();
+  const ok = list.filter((c) => game.packs.has(c));
+  return ok.length || list[0] === NO_PACKS ? ok : defaultPacks();
 }
 
 const priceOf = (sys) => {
@@ -146,7 +149,7 @@ async function itemData(uuid) {
 /** Надетое и прочее имущество самого моба (без когтей и пустых мешков). */
 function ownGear(td) {
   return (td.actor?.items.contents ?? [])
-    .filter((i) => PHYSICAL.has(i.type) && i.system.type?.value !== "natural")
+    .filter((i) => PHYSICAL.has(i.type) && i.system.type?.value !== "natural" && i.system.quantity !== 0)
     .map((i) => {
       const d = i.toObject();
       delete d._id;
@@ -157,7 +160,7 @@ function ownGear(td) {
 export async function runScatter({ bodies, budget, packs, coins, items, gear, tables = {} }) {
   await loadStore({ force: true });
   const list = bodies.filter((t) => !touched(t));
-  if (!list.length) return { done: 0, skipped: bodies.length, total: 0 };
+  if (!list.length) return { done: 0, skipped: bodies.length, total: null };
   const pool = items ? await buildPool(packs) : [];
   const mobs = [];
   for (const t of list) {
@@ -176,11 +179,16 @@ export async function runScatter({ bodies, budget, packs, coins, items, gear, ta
     }
     for (const e of p.items) {
       const d = await itemData(e.uuid);
-      if (d) made.push(normalizeItem({ id: randomHex(6), data: d, qty: 1, check: e.check, dc: e.dc, auto: true }));
+      if (d) made.push(normalizeItem({ id: randomHex(6), data: d, qty: d.system?.quantity || 1, check: e.check, dc: e.dc, auto: true }));
     }
     if (gear && !p.harvest) made.push(...ownGear(t));
     ready[t.id] = made;
   }
+  return inTurn(() => apply(list.filter((t) => t.parent?.tokens.has(t.id)), plan, ready, { coins, items, gear, skipped: bodies.length, total: pool.length }));
+}
+
+/** Записать расклад: одна запись файла и одно обновление токенов на весь бой. */
+async function apply(list, plan, ready, { coins, items, gear, skipped, total }) {
   const keys = Object.fromEntries(list.map((t) => [t.id, keyOf(t) ?? newKey()]));
   // Пока тянулись наборы, игрок мог открыть тело: проверяем ещё раз — уже под очередью записи.
   const recs = await mutate((all) => {
@@ -194,17 +202,22 @@ export async function runScatter({ bodies, budget, packs, coins, items, gear, ta
       // Без вещей и снаряжения («только монеты») прежний расклад вещей не трогаем.
       const keep = items || gear ? [] : r.items.filter((i) => i.auto);
       r.items = [...manual, ...keep, ...ready[t.id].filter((i) => !have.has(`${i.data.type}|${i.data.name}`))];
-      if (coins) r.coins = { ...r.coins, den: "gp", now: p.coins.now, max: p.coins.max, found: p.coins.now, taken: 0 };
-      r.harvest = !!p.harvest;
-      r.check = { ...r.check, skill: p.skill, dc: p.dc };
+      // Вписанное ГМом руками (500 зм боссу, свой навык и СЛ) расклад не трогает.
+      if (coins && !(r.coins.hand && r.coins.max)) r.coins = { ...r.coins, den: "gp", now: p.coins.now, max: p.coins.max, found: p.coins.now, taken: 0 };
+      // «Только монеты» поверх разложенных частей: разделка остаётся разделкой.
+      if (items || gear || !keep.length) {
+        r.harvest = !!p.harvest;
+        if (!r.check.hand) r.check = { ...r.check, skill: p.skill, dc: p.dc };
+      }
       out[t.id] = all[keys[t.id]] = normalizeRecord(r);
     }
     return out;
   }, Object.values(keys));
-  const done = list.filter((t) => recs[t.id]);
-  for (const t of done) await syncFlag(t, keys[t.id], recs[t.id]);
+  const done = list.filter((t) => recs[t.id] && t.parent?.tokens.has(t.id));
+  const upd = done.map((t) => ({ _id: t.id, ...flagChanges(t, keys[t.id], recs[t.id]) })).filter((u) => Object.keys(u).length > 1);
+  if (upd.length) await done[0].parent.updateEmbeddedDocuments("Token", upd, { ...QUIET });
   drawAllBadges();
-  return { done: done.length, skipped: bodies.length - done.length, total: pool.length };
+  return { done: done.length, skipped: skipped - done.length, total };
 }
 
 /* ───────────────────────────────── Окно ───────────────────────────────── */
@@ -212,7 +225,7 @@ export async function runScatter({ bodies, budget, packs, coins, items, gear, ta
 class LootScatter extends ApplicationV2 {
   static DEFAULT_OPTIONS = {
     id: ID, classes: ["burn-loot-manager", "burn-loot-scatter"],
-    window: { title: "🔥 Раскидать добычу", icon: "fa-solid fa-dice", resizable: true },
+    window: { title: "BURNLOOT.ScatterBtn", icon: "fa-solid fa-dice", resizable: true },
     position: { width: 560, height: "auto" }
   };
 
@@ -221,6 +234,7 @@ class LootScatter extends ApplicationV2 {
   opt = { coins: true, items: true, gear: false };
   onDone = null;
   #hooks = [];
+  #running = false;
 
   async _renderHTML() {
     await loadStore();
@@ -246,7 +260,7 @@ class LootScatter extends ApplicationV2 {
         <select data-table="${t}">${opt("", tabs[t] ?? "", L(typeOf(t).harvest ? "AutoHarvest" : "AutoCarry"))}${tl.map((x) => opt(x.id, tabs[t] ?? "", x.name)).join("")}</select></label>`).join("")}</div>` : ""}
       <details class="bls-packs" ${this.packsOpen ? "open" : ""}><summary>${esc(LF("PacksHead", { n: packs.length }))}</summary>
         ${itemPacks().map((p) => `<label class="blm-box"><input type="checkbox" data-pack="${esc(p.collection)}" ${packs.includes(p.collection) ? "checked" : ""}><span>${esc(p.title)} <small>${esc(p.metadata.packageName)}</small></span></label>`).join("")}</details>
-      <div class="blp-foot"><button type="button" class="blp-btn go" data-tool="run" ${free.length ? "" : "disabled"}>${esc(L("Run"))}</button></div>`;
+      <div class="blp-foot"><button type="button" class="blp-btn go" data-tool="run" ${free.length && !this.#running ? "" : "disabled"}>${esc(L("Run"))}</button></div>`;
   }
 
   _replaceHTML(html, content) {
@@ -265,10 +279,13 @@ class LootScatter extends ApplicationV2 {
     el.addEventListener("click", (ev) => {
       const t = ev.target.closest("[data-tool]");
       if (t?.dataset.tool === "hint") { this.budget = null; this.render(); }
-      if (t?.dataset.tool === "run") { t.disabled = true; this.#run().catch((e) => this.#fail(e)); }
+      if (t?.dataset.tool === "run" && !this.#running) {
+        this.#running = t.disabled = true;
+        this.#run().catch((e) => this.#fail(e)).finally(() => { this.#running = false; if (this.rendered) this.render(); });
+      }
     });
     const again = foundry.utils.debounce(() => this.rendered && this.render(), 120);
-    for (const h of ["controlToken", "createCombatant", "deleteCombatant", "canvasReady"]) this.#hooks.push([h, Hooks.on(h, again)]);
+    for (const h of ["controlToken", "createToken", "deleteToken", "createCombatant", "deleteCombatant", "deleteCombat", "canvasReady"]) this.#hooks.push([h, Hooks.on(h, again)]);
   }
 
   _onClose() {
@@ -279,7 +296,6 @@ class LootScatter extends ApplicationV2 {
   #fail(e) {
     console.error(`${MODULE_ID} | добыча: расклад`, e);
     ui.notifications.error(LF("GmError", { error: e.message }));
-    if (this.rendered) this.render();
   }
 
   async #change(el) {
@@ -295,7 +311,7 @@ class LootScatter extends ApplicationV2 {
     } else if (d.pack) {
       const set = new Set(savedPacks());
       if (el.checked) set.add(d.pack); else set.delete(d.pack);
-      await game.settings.set(MODULE_ID, "lootPacks", [...set]);
+      await game.settings.set(MODULE_ID, "lootPacks", set.size ? [...set] : [NO_PACKS]);
     }
     this.render();
   }
@@ -308,8 +324,7 @@ class LootScatter extends ApplicationV2 {
     });
     ui.notifications.info(LF("Scattered", { n: res.done }));
     this.onDone?.();
-    if (this.opt.items && !res.total) ui.notifications.warn(L("EmptyPool"));
-    if (this.rendered) this.render();
+    if (this.opt.items && res.total === 0) ui.notifications.warn(L("EmptyPool"));
   }
 }
 

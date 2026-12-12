@@ -121,7 +121,7 @@ function makeWorld({ minSecs = 5, imgMs = 3000, loadMs = {} } = {}) {
     const wasReady = canvas.ready;
     canvas.ready = false;
     canvas.loading = true;
-    if (wasReady) Hooks.callAll("canvasTearDown", canvas, {});
+    if (wasReady) Hooks.callAll("canvasTearDown", canvas, { nextScene: scene });
     canvas.scene = scene;
     draws.push(scene.id);
     await new Promise(r => clock.setTimeout(r, loadMs[scene.id] ?? 1000));
@@ -143,15 +143,18 @@ function makeWorld({ minSecs = 5, imgMs = 3000, loadMs = {} } = {}) {
     Promise.resolve().then(() => view(s));
   }
 
+  const done = new Set();
   class FakeImage {
     set src(url) {
       this._src = url;
+      if (done.has(url)) return; // из кэша браузера — не закачка
       images.started.push({ url, at: clock.now, duringLoad: canvas.loading });
       images.active++;
       images.maxActive = Math.max(images.maxActive, images.active);
-      clock.setTimeout(() => { images.active--; this.onload?.(); }, imgMs);
+      clock.setTimeout(() => { images.active--; done.add(url); this.onload?.(); }, imgMs);
     }
     get src() { return this._src; }
+    async decode() { while (!done.has(this._src)) await new Promise(r => clock.setTimeout(r, 10)); }
   }
 
   const registry = [];
@@ -367,6 +370,34 @@ function check(name, cond, detail = "") {
   await w.clock.until(7000);
   check("секции: игрок видит новый заголовок без F5", w.ELS.tipPrefix?.textContent === "Слухи", JSON.stringify(w.ELS.tipPrefix?.textContent));
   check("секции: игрок видит новую запись без F5", w.ELS.tipText?.innerHTML === "свежая запись", JSON.stringify(w.ELS.tipText?.innerHTML));
+}
+
+// 10а. Минимальное время больше 15 с держится; поздняя картинка прошлого показа не попадает в новый
+{
+  let w = makeWorld({ minSecs: 25, loadMs: { B: 2000 } });
+  w.activate("B");
+  await w.clock.until(24000);
+  check("минимум 25 с: экран стоит и после 15 с", w.visible());
+  await w.clock.until(26000);
+  check("минимум 25 с: потом скрыт", !w.visible());
+
+  w = makeWorld({ minSecs: 1, imgMs: 9000, loadMs: { B: 500 } });
+  w.activate("B");
+  await w.clock.until(30000);
+  check("поздняя картинка: на скрытый экран не легла", !w.ELS.bg.style.backgroundImage, w.ELS.bg.style.backgroundImage);
+
+  w = makeWorld({ loadMs: { B: 1000 } });
+  w.scenes.get("B").navName = "Трактир";
+  w.activate("B");
+  await w.clock.until(100);
+  check("имя: игрок видит название в навигации", w.ELS.sceneName?.textContent === "Трактир");
+
+  w = makeWorld();
+  w.scenes.get("A").active = false;
+  w.scenes.get("B").active = true; // стала активной без updateScene
+  w.draw(w.scenes.get("C"));
+  await w.clock.until(100);
+  check("просмотр чужой сцены: экрана нет", !w.visible());
 }
 
 // 10б. Секция папки, своя секция сцены и секция по умолчанию

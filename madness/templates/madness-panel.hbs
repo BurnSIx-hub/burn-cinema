@@ -50,7 +50,7 @@
         {{/each}}
       </div>
       <span class="bm-lbl">{{localize "burncinema.Madness.FlashSec"}}</span>
-      <input type="number" class="bm-num" data-draft="flashSec" min="0.2" step="0.5" value="{{draft.flashSec}}">
+      <input type="number" class="bm-num" data-draft="flashSec" name="draft-flashSec" min="0.2" step="0.5" value="{{draft.flashSec}}">
       <button type="button" class="bm-ico" data-action="clearTarget" data-tooltip="{{localize "burncinema.Madness.ClearTarget"}}"><i class="fa-solid fa-broom"></i></button>
     </div>
 
@@ -99,7 +99,7 @@
       {{#if musicOpen}}
         <div class="bm-music-box">
           <div class="bm-line">
-            <input type="text" class="bm-grow" data-draft="musicSrc" value="{{draft.musicSrc}}" placeholder="{{localize "burncinema.Madness.MusicPlaceholder"}}">
+            <input type="text" class="bm-grow" data-draft="musicSrc" name="draft-musicSrc" value="{{draft.musicSrc}}" placeholder="{{localize "burncinema.Madness.MusicPlaceholder"}}">
             <button type="button" class="bm-ico" data-action="musicPick" data-tooltip="{{localize "burncinema.Madness.MusicPickFile"}}"><i class="fa-solid fa-folder-open"></i></button>
             <button type="button" class="bm-ico" data-action="musicFromLM" data-tooltip="{{localize "burncinema.Madness.MusicFromLM"}}"><i class="fa-solid fa-music"></i></button>
             <button type="button" class="bm-ico" data-action="musicSavePreset" data-tooltip="{{localize "burncinema.Madness.SavePreset"}}"><i class="fa-solid fa-star"></i></button>
@@ -152,7 +152,7 @@
           {{/if}}
           {{#if isPhantom}}
             <label class="bm-check">
-              <input type="checkbox" data-draft="autoHide" {{#if draft.autoHide}}checked{{/if}}>
+              <input type="checkbox" data-draft="autoHide" name="draft-autoHide" {{#if draft.autoHide}}checked{{/if}}>
               {{localize "burncinema.Madness.AutoHide"}}
             </label>
           {{/if}}
@@ -162,20 +162,20 @@
           <div class="bm-step"><span class="bm-n">3</span>{{localize "burncinema.Madness.StepLook"}}</div>
           <div class="bm-look">
             <div class="bm-preview" data-action="pickImg" data-tooltip="{{localize "burncinema.Madness.PickImage"}}">
-              {{#if draft.img}}<img src="{{draft.img}}">{{else}}<i class="fa-solid fa-image"></i><small>{{localize "burncinema.Madness.Picture"}}</small>{{/if}}
+              {{#if draftVideo}}<video src="{{draft.img}}" autoplay muted loop playsinline></video>{{else if draft.img}}<img src="{{draft.img}}">{{else}}<i class="fa-solid fa-image"></i><small>{{localize "burncinema.Madness.Picture"}}</small>{{/if}}
             </div>
             <div class="bm-look-r">
               <div class="bm-presets">
                 {{#each presets}}
                   <span class="bm-preset {{#if on}}on{{/if}}" data-preset-id="{{id}}" data-src="{{src}}" data-action="usePreset" data-tooltip="{{name}}">
-                    <img src="{{src}}">
+                    {{#if video}}<i class="fa-solid fa-film"></i>{{else}}<img src="{{src}}">{{/if}}
                     <button type="button" class="bm-preset-del" data-action="removePreset"><i class="fa-solid fa-xmark"></i></button>
                   </span>
                 {{/each}}
                 <button type="button" class="bm-ico" data-action="pickImg" data-tooltip="{{localize "burncinema.Madness.PickImage"}}"><i class="fa-solid fa-folder-open"></i></button>
                 <button type="button" class="bm-ico" data-action="savePreset" data-tooltip="{{localize "burncinema.Madness.SavePreset"}}"><i class="fa-solid fa-star"></i></button>
               </div>
-              <input type="text" data-draft="label" value="{{draft.label}}" placeholder="{{localize "burncinema.Madness.LabelPlaceholder"}}">
+              <input type="text" data-draft="label" name="draft-label" value="{{draft.label}}" placeholder="{{localize "burncinema.Madness.LabelPlaceholder"}}">
               <button type="button" class="bm-link" data-action="toggleFine">
                 <i class="fa-solid fa-sliders"></i>
                 {{#if fineOpen}}{{localize "burncinema.Madness.FineHide"}}{{else}}{{localize "burncinema.Madness.FineShow"}}{{/if}}
@@ -186,25 +186,25 @@
           {{#if fineOpen}}
             <div class="bm-fine">
               <label>{{localize "burncinema.Madness.LookScale"}}
-                <input type="range" min="0.2" max="3" step="0.05" data-draft="lookScale" value="{{draft.lookScale}}"><output>{{draft.lookScale}}</output></label>
+                <input type="range" min="0.2" max="3" step="0.05" data-draft="lookScale" name="draft-lookScale" value="{{draft.lookScale}}"><output>{{draft.lookScale}}</output></label>
               <label>{{localize "burncinema.Madness.LookAlpha"}}
-                <input type="range" min="0.1" max="1" step="0.05" data-draft="lookAlpha" value="{{draft.lookAlpha}}"><output>{{draft.lookAlpha}}</output></label>
+                <input type="range" min="0.1" max="1" step="0.05" data-draft="lookAlpha" name="draft-lookAlpha" value="{{draft.lookAlpha}}"><output>{{draft.lookAlpha}}</output></label>
               <label>{{localize "burncinema.Madness.LookRing"}}
-                <select data-draft="lookRing">
+                <select data-draft="lookRing" name="draft-lookRing">
                   {{#each ringModes}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
                 </select></label>
               <label data-tooltip="{{localize "burncinema.Madness.LookTintHint"}}">{{localize "burncinema.Madness.LookTint"}}
-                <input type="color" data-draft="lookTint" value="{{draft.lookTint}}"></label>
+                <input type="color" data-draft="lookTint" name="draft-lookTint" value="{{draft.lookTint}}"></label>
               <span class="bm-pair">{{localize "burncinema.Madness.LookMirror"}}
-                <label data-tooltip="{{localize "burncinema.Madness.LookMirrorX"}}"><input type="checkbox" data-draft="lookMirrorX" {{#if draft.lookMirrorX}}checked{{/if}}> ↔</label>
-                <label data-tooltip="{{localize "burncinema.Madness.LookMirrorY"}}"><input type="checkbox" data-draft="lookMirrorY" {{#if draft.lookMirrorY}}checked{{/if}}> ↕</label>
+                <label data-tooltip="{{localize "burncinema.Madness.LookMirrorX"}}"><input type="checkbox" data-draft="lookMirrorX" name="draft-lookMirrorX" {{#if draft.lookMirrorX}}checked{{/if}}> ↔</label>
+                <label data-tooltip="{{localize "burncinema.Madness.LookMirrorY"}}"><input type="checkbox" data-draft="lookMirrorY" name="draft-lookMirrorY" {{#if draft.lookMirrorY}}checked{{/if}}> ↕</label>
               </span>
               {{#unless lookRingOff}}
                 <span class="bm-pair">
-                  <label><input type="checkbox" data-draft="lookRingColorOn" {{#if draft.lookRingColorOn}}checked{{/if}}> {{localize "burncinema.Madness.LookRingColor"}}</label>
-                  <input type="color" data-draft="lookRingColor" value="{{draft.lookRingColor}}">
-                  <label><input type="checkbox" data-draft="lookRingBgOn" {{#if draft.lookRingBgOn}}checked{{/if}}> {{localize "burncinema.Madness.LookRingBg"}}</label>
-                  <input type="color" data-draft="lookRingBg" value="{{draft.lookRingBg}}">
+                  <label><input type="checkbox" data-draft="lookRingColorOn" name="draft-lookRingColorOn" {{#if draft.lookRingColorOn}}checked{{/if}}> {{localize "burncinema.Madness.LookRingColor"}}</label>
+                  <input type="color" data-draft="lookRingColor" name="draft-lookRingColor" value="{{draft.lookRingColor}}">
+                  <label><input type="checkbox" data-draft="lookRingBgOn" name="draft-lookRingBgOn" {{#if draft.lookRingBgOn}}checked{{/if}}> {{localize "burncinema.Madness.LookRingBg"}}</label>
+                  <input type="color" data-draft="lookRingBg" name="draft-lookRingBg" value="{{draft.lookRingBg}}">
                 </span>
               {{/unless}}
             </div>
@@ -215,11 +215,11 @@
           <div class="bm-step"><span class="bm-n">2</span>{{localize "burncinema.Madness.StepTint"}}</div>
           <div class="bm-fine">
             <label>{{localize "burncinema.Madness.Hue"}}
-              <input type="range" data-draft="hue" min="0" max="360" step="1" value="{{draft.hue}}"><output>{{draft.hue}}</output></label>
+              <input type="range" data-draft="hue" name="draft-hue" min="0" max="360" step="1" value="{{draft.hue}}"><output>{{draft.hue}}</output></label>
             <label>{{localize "burncinema.Madness.Saturation"}}
-              <input type="range" data-draft="saturation" min="0" max="3" step="0.05" value="{{draft.saturation}}"><output>{{draft.saturation}}</output></label>
+              <input type="range" data-draft="saturation" name="draft-saturation" min="0" max="3" step="0.05" value="{{draft.saturation}}"><output>{{draft.saturation}}</output></label>
             <label>{{localize "burncinema.Madness.Brightness"}}
-              <input type="range" data-draft="brightness" min="0" max="3" step="0.05" value="{{draft.brightness}}"><output>{{draft.brightness}}</output></label>
+              <input type="range" data-draft="brightness" name="draft-brightness" min="0" max="3" step="0.05" value="{{draft.brightness}}"><output>{{draft.brightness}}</output></label>
             <span class="bm-swatch" data-swatch data-tooltip="{{localize "burncinema.Madness.TintPreview"}}"></span>
           </div>
         {{/if}}
@@ -227,15 +227,15 @@
         {{#if isSound}}
           <div class="bm-step"><span class="bm-n">2</span>{{localize "burncinema.Madness.StepSound"}}</div>
           <div class="bm-line">
-            <input type="text" class="bm-grow" data-draft="soundSrc" value="{{draft.soundSrc}}" placeholder="{{localize "burncinema.Madness.SoundPlaceholder"}}">
+            <input type="text" class="bm-grow" data-draft="soundSrc" name="draft-soundSrc" value="{{draft.soundSrc}}" placeholder="{{localize "burncinema.Madness.SoundPlaceholder"}}">
             <button type="button" class="bm-ico" data-action="pickSound"><i class="fa-solid fa-folder-open"></i></button>
           </div>
           <label class="bm-slider">{{localize "burncinema.Madness.Volume"}}
-            <input type="range" data-draft="soundVolume" min="0" max="1" step="0.05" value="{{draft.soundVolume}}"><output>{{draft.soundVolume}}</output></label>
+            <input type="range" data-draft="soundVolume" name="draft-soundVolume" min="0" max="1" step="0.05" value="{{draft.soundVolume}}"><output>{{draft.soundVolume}}</output></label>
         {{/if}}
 
         <div class="bm-step"><span class="bm-n">{{nameStep}}</span>{{localize "burncinema.Madness.StepName"}} <small>{{localize "burncinema.Madness.StepNameHint"}}</small></div>
-        <input type="text" data-draft="name" value="{{draft.name}}" placeholder="{{localize "burncinema.Madness.Vision"}}">
+        <input type="text" data-draft="name" name="draft-name" value="{{draft.name}}" placeholder="{{localize "burncinema.Madness.Vision"}}">
 
         <div class="bm-foot">
           {{#if editing}}

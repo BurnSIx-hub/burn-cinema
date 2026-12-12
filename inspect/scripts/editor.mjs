@@ -5,11 +5,12 @@
  */
 
 import { BEHAVIOR_TYPE, SECRET_FIELDS, normalizeSystem, newTextKey, isTextKey } from "./logic.mjs";
-import { loadStore, getSecret, setSecrets } from "./store.mjs";
+import { loadStore, getSecret, setSecrets, keyUses } from "./store.mjs";
 
 const { ApplicationV2 } = foundry.applications.api;
 const L = (k) => game.i18n.localize(`BURNINSPECT.${k}`);
-
+// По полному адресу: у копии сцены id регионов те же
+const editorId = (behavior) => `burn-inspect-editor-${behavior.uuid.replaceAll(".", "-")}`;
 
 class InspectEditor extends ApplicationV2 {
   static DEFAULT_OPTIONS = {
@@ -21,7 +22,7 @@ class InspectEditor extends ApplicationV2 {
   };
 
   constructor(behavior, options = {}) {
-    super({ id: `burn-inspect-editor-${behavior.id}`, ...options });
+    super({ id: editorId(behavior), ...options });
     this.behavior = behavior;
   }
 
@@ -78,22 +79,29 @@ class InspectEditor extends ApplicationV2 {
     const data = foundry.utils.expandObject(formData.object);
     const b = this.behavior;
     let key = normalizeSystem(b.system).textKey;
-    if (!isTextKey(key)) key = newTextKey();
+    // Скопированная зона делит ключ с оригиналом: со своими текстами ей нужен свой
+    if (!isTextKey(key) || keyUses(key) > 1) key = newTextKey();
     const sys = normalizeSystem({ ...b.system, ...(data.system ?? {}), textKey: key });
     const secret = {};
     for (const f of SECRET_FIELDS) secret[f] = data.secret?.[f] ?? "";
     // Сначала тексты: если запись файла упадёт, зона не останется с ключом без текстов.
     await setSecrets({ [key]: secret });
     await b.update({ system: sys });
+    // Текст в регионе не лежит, и список зон сам о его правке не узнает
+    const list = foundry.applications.instances.get("burn-inspect-manager");
+    if (list?.rendered) list.render();
     ui.notifications.info(L("Editor.Saved"));
   }
 }
 
 export function openInspectEditor(behavior) {
   if (!game.user.isGM || behavior?.type !== BEHAVIOR_TYPE) return;
-  const id = `burn-inspect-editor-${behavior.id}`;
-  const existing = foundry.applications.instances.get(id);
-  if (existing) return existing.render({ force: true });
+  const existing = foundry.applications.instances.get(editorId(behavior));
+  if (existing?.rendered) {
+    // Без перерисовки: в форме может быть несохранённый текст
+    existing.maximize().then(() => existing.bringToFront());
+    return;
+  }
   new InspectEditor(behavior).render({ force: true });
 }
 

@@ -43,7 +43,7 @@
         },
         "gmNote": {
           "label": "GM note",
-          "hint": "Hidden from players. Whispered to the GM when someone inspects the zone."
+          "hint": "Hidden from players. Pops up as a card on the GM screen when someone inspects the zone."
         },
         "sound": {
           "label": "Sound",
@@ -105,6 +105,7 @@
     "Failure": "failure",
     "Remembered": "remembered",
     "ShowAll": "Show everyone",
+    "NoPlayersOnline": "No players are online right now",
     "ShownAll": "\"{title}\" shown to all players",
     "Edit": "Configure",
     "Close": "Close",
@@ -112,7 +113,7 @@
     "Settings": {
       "GmReport": {
         "Name": "Inspect: GM report in chat",
-        "Hint": "When a player inspects a zone, the GM gets a whisper with who, what and the result, plus the GM note."
+        "Hint": "When a player inspects a zone, the GM gets a whisper with who, what and the result."
       }
     },
     "ByTile": "From tile",

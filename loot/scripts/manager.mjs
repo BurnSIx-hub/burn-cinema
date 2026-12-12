@@ -1,12 +1,13 @@
 /** 🔥 Добыча — окно ГМа: что лежит на телах сцены. */
 
-import { MODULE_ID, FLAG, DENOMS, STORE_DIR, newKey, isKey, randomHex, normalizeRecord, normalizeItem, resetRecord, rarityOf, bodyTab } from "./logic.mjs";
-import { loadStore, getRecord, mutate } from "./store.mjs";
+import { MODULE_ID, FLAG, DENOMS, STORE_DIR, newKey, isKey, randomHex, normalizeRecord, normalizeItem, resetRecord, rarityOf, isActive } from "./logic.mjs";
+import { loadStore, getRecord, mutate, inTurn, tabOfKey } from "./store.mjs";
 import { drawBadge } from "./badge.mjs";
 import { openScatter } from "./scatter.mjs";
 import { CONTEST } from "./scatter-logic.mjs";
 import { dragByBody } from "./drag.mjs";
-import { isLootable, isDead, skillLabel, syncFlag, den } from "./main.mjs";
+import { faceOf } from "./panel.mjs";
+import { isLootable, isDead, skillLabel, syncFlag, pushViews, den, QUIET } from "./main.mjs";
 
 const { ApplicationV2 } = foundry.applications.api;
 const L = (k) => game.i18n.localize(`BURNLOOT.${k}`);
@@ -28,8 +29,9 @@ export const canUnident = (data) => {
 const bodies = (tds) => (Array.isArray(tds) ? tds : [tds]);
 
 /** Изменить записи тел одной записью файла: создать при нужде, обновить флаги. */
-export async function editBody(tds, fn) {
-  const list = bodies(tds);
+export const editBody = (tds, fn) => inTurn(async () => {
+  const list = bodies(tds).filter((t) => t?.parent?.tokens.has(t.id)); // могли удалить, пока ждали очереди
+  if (!list.length) return null;
   const keys = list.map((t) => keyOf(t) ?? newKey());
   const recs = await mutate((all) => list.map((t, i) => {
     const r = normalizeRecord(all[keys[i]] ?? {});
@@ -37,26 +39,29 @@ export async function editBody(tds, fn) {
   }), keys);
   for (const [i, t] of list.entries()) {
     await syncFlag(t, keys[i], recs[i]);
+    pushViews(t, recs[i]); // у игрока окно этого тела может быть открыто
     if (t.object) drawBadge(t.object);
   }
   return recs[0];
-}
+});
 
 /** Убрать добычу с мобов совсем: и запись, и флаг. Сам токен остаётся. */
-export async function clearBody(tds) {
+export const clearBody = (tds) => inTurn(async () => {
   const list = bodies(tds).filter(keyOf);
   if (!list.length) return;
   const keys = list.map(keyOf);
   await mutate((all) => { for (const k of keys) delete all[k]; });
   const del = foundry.data.operators.ForcedDeletion.create();
   for (const t of list) {
-    await t.update({ [`flags.${MODULE_ID}.${FLAG}`]: del });
+    if (!t.parent?.tokens.has(t.id)) continue;
+    pushViews(t, normalizeRecord({}));
+    await t.update({ [`flags.${MODULE_ID}.${FLAG}`]: del }, { ...QUIET });
     if (t.object) drawBadge(t.object);
   }
-}
+});
 
 const TABS = ["has", "none", "done"];
-const tabOf = (td) => bodyTab(getRecord(keyOf(td)));
+const tabOf = (td) => tabOfKey(keyOf(td));
 
 /** Вещь Foundry → строка добычи со своим id. */
 const entry = (i, worn) => {
@@ -68,7 +73,7 @@ const entry = (i, worn) => {
 class LootManager extends ApplicationV2 {
   static DEFAULT_OPTIONS = {
     id: ID, classes: ["burn-loot-manager", "burn-loot-main"],
-    window: { title: "🔥 Добыча", icon: "fa-solid fa-sack", resizable: true },
+    window: { title: "BURNLOOT.HudTip", icon: "fa-solid fa-sack", resizable: true },
     position: { width: 1260, height: 700 }
   };
 
@@ -84,10 +89,10 @@ class LootManager extends ApplicationV2 {
     return list.sort((a, b) => (isDead(b) - isDead(a)) || a.name.localeCompare(b.name));
   }
 
+  /** Открытый моб — тот, что нарисован: selected выставляет _renderHTML. */
   get td() {
-    const list = this.bodies();
-    const here = list.filter((t) => tabOf(t) === this.tab);
-    return here.find((t) => t.id === this.selected) ?? here[0] ?? null;
+    const t = canvas.scene?.tokens.get(this.selected);
+    return t && isLootable(t) ? t : null;
   }
 
   /**
@@ -113,15 +118,17 @@ class LootManager extends ApplicationV2 {
     await loadStore();
     const list = this.bodies();
     if (!list.length) return `<p class="blm-empty">${esc(L("NoBodies"))}</p>`;
+    // Отметки удалённых мобов и прошлой сцены не считаются.
+    const ids = new Set(list.map((t) => t.id));
+    for (const id of this.marked) if (!ids.has(id)) this.marked.delete(id);
     const by = Object.fromEntries(TABS.map((t) => [t, list.filter((b) => tabOf(b) === t)]));
+    const only = this.marked.size === 1 ? list.find((t) => this.marked.has(t.id)) : null;
+    if (only) this.selected = only.id;
     // Моб сменил вкладку (положили добычу, всё забрали) — окно идёт за ним.
     const sel = list.find((t) => t.id === this.selected);
-    if (this.follow && sel) this.tab = tabOf(sel);
-    this.follow = false;
-    const only = this.marked.size === 1 ? list.find((t) => this.marked.has(t.id)) : null;
-    if (only) { this.selected = only.id; this.tab = tabOf(only); }
+    if (sel) this.tab = tabOf(sel);
     this.tab ??= TABS.find((t) => by[t].length);
-    const td = this.td;
+    const td = sel ?? by[this.tab][0] ?? null;
     this.selected = td?.id ?? null;
     const many = this.targets.length > 1 ? this.targets : null;
     const browsers = game.users.filter((u) => !u.isGM && u.can("FILES_BROWSE")).map((u) => u.name);
@@ -159,7 +166,7 @@ class LootManager extends ApplicationV2 {
   #bulk(list, btn) {
     return `<section class="blm-main blm-bulk" data-drop>
         <header><h2>${esc(LF("BulkHead", { n: list.length }))}</h2></header>
-        <div class="blm-faces">${list.map((t) => `<figure><img src="${esc(t.texture.src)}" alt=""><figcaption>${esc(t.name)}</figcaption></figure>`).join("")}</div>
+        <div class="blm-faces">${list.map((t) => `<figure><img src="${esc(faceOf(t))}" alt=""><figcaption>${esc(t.name)}</figcaption></figure>`).join("")}</div>
         <div class="blm-drop">${esc(L("DropBulk"))}</div>
         <div class="blm-bulkbtns">${btn("inv", "FromInventory")}${btn("browse", "FromBrowser")}${btn("scatter", "ScatterBulk")}${btn("reset", "Reset")}${btn("clear", "ClearBulk")}${btn("unmark", "MarkNone")}</div>
       </section>`;
@@ -167,12 +174,12 @@ class LootManager extends ApplicationV2 {
 
   #bodyRow(t, on) {
     const rec = getRecord(keyOf(t)), tab = tabOf(t);
-    const n = rec?.items.filter((i) => !i.taken && !i.spoiled).length ?? 0;
-    const info = [isDead(t) ? L("Dead") : L("Alive"), tab === "has" ? LF("BodyInfo", { coins: `${rec.coins.max - rec.coins.taken} ${den(rec.coins.den)}`, n }) : ""].filter(Boolean).join(", ");
+    const n = rec?.items.filter((i) => isActive(rec, i) && !i.taken && !i.spoiled).length ?? 0;
+    const info = [isDead(t) ? L("Dead") : L("Alive"), tab === "has" ? LF("BodyInfo", { coins: `${Math.max(0, rec.coins.max - rec.coins.taken)} ${den(rec.coins.den)}`, n }) : ""].filter(Boolean).join(", ");
     const ic = (act, icon, tip) => `<button type="button" class="blm-ic" data-body-act="${act}" data-tooltip="${esc(L(tip))}" aria-label="${esc(L(tip))}"><i class="fa-solid ${icon}"></i></button>`;
     return `<div class="blm-body ${on ? "on" : ""}" data-body="${t.id}">
       <input type="checkbox" data-mark ${this.marked.has(t.id) ? "checked" : ""} data-tooltip="${esc(L("MarkTip"))}" aria-label="${esc(L("MarkTip"))}">
-      <button type="button" class="blm-open"><img src="${esc(t.texture.src || t.actor?.img)}" alt=""><span><b>${esc(t.name)}</b><small>${esc(info)}</small></span></button>
+      <button type="button" class="blm-open"><img src="${esc(faceOf(t))}" alt=""><span><b>${esc(t.name)}</b><small>${esc(info)}</small></span></button>
       <span class="blm-acts">${ic("pan", "fa-location-crosshairs", "PanTip")}${keyOf(t) ? ic("clear", "fa-xmark", "ClearTip") : ""}</span></div>`;
   }
 
@@ -239,14 +246,21 @@ class LootManager extends ApplicationV2 {
     el.addEventListener("change", (ev) => this.#change(ev).catch((e) => this.#fail(e)));
     el.addEventListener("dragover", (ev) => { if (ev.target.closest("[data-drop]")) ev.preventDefault(); });
     el.addEventListener("drop", (ev) => this.#drop(ev).catch((e) => this.#fail(e)));
+    const on = (h, fn) => this.#hooks.push([h, Hooks.on(h, fn)]);
     const again = () => this.later();
-    for (const h of ["createToken", "updateToken", "deleteToken", "canvasReady", "updateActor", "updateCombatant"]) this.#hooks.push([h, Hooks.on(h, again)]);
+    for (const h of ["createToken", "deleteToken", "canvasReady", "updateActor", "updateCombatant"]) on(h, again);
+    // Ходьба токенов окна не касается.
+    const MOVE = new Set(["_id", "x", "y", "elevation", "rotation", "level", "sort", "_movementHistory", "_regions"]);
+    on("updateToken", (_td, ch) => { if (Object.keys(ch).some((k) => !MOVE.has(k))) this.later(); });
+    const dead = (e) => { if (e.statuses?.has(CONFIG.specialStatusEffects?.DEFEATED)) this.later(); };
+    for (const h of ["createActiveEffect", "updateActiveEffect", "deleteActiveEffect"]) on(h, dead);
   }
 
   _onClose() {
     for (const [h, id] of this.#hooks) Hooks.off(h, id);
     this.#hooks = [];
     clearTimeout(this.#timer);
+    this.preview?.close();
   }
 
   #fail(e) {
@@ -257,20 +271,29 @@ class LootManager extends ApplicationV2 {
 
   later() {
     clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => this.rendered && this.render(), 80);
+    this.#timer = setTimeout(() => {
+      if (!this.rendered) return;
+      // Число ещё печатают — перерисовка стёрла бы его; дождёмся, пока поле оставят.
+      const f = this.element.ownerDocument.activeElement;
+      if (f?.matches?.("input[type=number]") && f.value !== f.defaultValue && this.element.contains(f)) {
+        return f.addEventListener("blur", () => this.later(), { once: true });
+      }
+      this.render();
+    }, 80);
   }
 
   /** Вещь записи под курсором события — поправить и перерисовать. */
   async #editItem(id, fn) {
-    this.follow = true;
     await editBody(this.td, (r) => { const it = r.items.find((x) => x.id === id); if (it) fn(it, r); });
-    this.render();
+    this.later();
   }
 
   async #click(ev) {
     const tabBtn = ev.target.closest("[data-tab]");
     if (tabBtn) {
+      if (this.tab === tabBtn.dataset.tab) return;
       this.tab = tabBtn.dataset.tab;
+      this.selected = null; // откроется первый моб этой вкладки
       if (this.marked.size === 1) this.marked.clear(); // иначе отмеченный вернул бы свою вкладку
       return this.render();
     }
@@ -288,7 +311,12 @@ class LootManager extends ApplicationV2 {
       if (!it) return;
       const data = structuredClone(it.data);
       delete data._id;
-      new Item.implementation(data).sheet.render({ force: true, editable: false });
+      // Вещи нет ни в мире, ни у актёра: сохранять правки листу некуда — только смотреть.
+      const sheet = new Item.implementation(data).sheet;
+      Object.defineProperty(sheet, "isEditable", { value: false });
+      this.preview?.close();
+      this.preview = sheet;
+      sheet.render({ force: true });
     }
   }
 
@@ -341,13 +369,15 @@ class LootManager extends ApplicationV2 {
     if (el.matches("[data-group]")) { await game.settings.set(MODULE_ID, "lootGroup", el.checked); return this.later(); }
     if (el.matches("[data-group-mode]")) return game.settings.set(MODULE_ID, "lootContest", el.value);
     const val = el.type === "checkbox" ? el.checked : el.type === "number" ? Number(el.value) : el.value;
+    if (el.type === "number") el.defaultValue = el.value; // набрано и отправлено: перерисовку не держим
     const id = el.closest(".blm-item")?.dataset.item;
     if (id && el.dataset.f) return this.#editItem(id, (it) => { it[el.dataset.f] = val; });
     const path = el.dataset.r;
     if (!path) return;
-    this.follow = true;
     await editBody(this.td, (r) => {
       foundry.utils.setProperty(r, path, val);
+      if (path.startsWith("coins.")) r.coins.hand = true;
+      if (path === "check.skill" || path === "check.dc") r.check.hand = true;
       if (path === "coins.now") { r.coins.max = Math.max(r.coins.max, val); r.coins.found = val; }
       if (path === "coins.max") { r.coins.now = Math.min(r.coins.now, val); r.coins.found = Math.min(r.coins.found, val); }
       if (path === "equip.pct") r.equip.rolled = false;
@@ -357,7 +387,7 @@ class LootManager extends ApplicationV2 {
         if (!val && r.check.skill === "nat") r.check.skill = "prc";
       }
     });
-    this.render();
+    this.later();
   }
 
   async #drop(ev) {
@@ -374,22 +404,25 @@ class LootManager extends ApplicationV2 {
     if (item) return this.add([item]);
   }
 
-  /** Добавить вещи в запись тела. */
-  async add(items, { worn = false } = {}) {
-    const ok = [];
+  /** Добавить вещи в записи тел. Сундук кладём вместе с содержимым — отдельными строками. */
+  async add(items, to = this.targets) {
+    const ok = new Map();
     for (const i of items) {
-      const full = i.system ? i : await fromUuid(i.uuid);
-      if (full && isPhysical(full)) ok.push(full);
+      // Из папки компендия приходят строки оглавления, а не сами вещи.
+      const full = i instanceof foundry.abstract.Document ? i : await fromUuid(i.uuid);
+      if (!full || !isPhysical(full)) continue;
+      ok.set(full.uuid, full);
+      if (full.type === "container") for (const c of (await full.system.allContainedItems) ?? []) if (isPhysical(c)) ok.set(c.uuid, c);
     }
-    if (!ok.length) return ui.notifications.warn(L("NotPhysical"));
-    await editBody(this.targets, (r) => { for (const i of ok) r.items.push(entry(i, worn)); });
-    this.follow = true;
+    if (!ok.size) return ui.notifications.warn(L("NotPhysical"));
+    if (!to.length) return;
+    await editBody(to, (r) => { for (const i of ok.values()) r.items.push(entry(i, false)); });
     this.render();
   }
 
   async #tool(tool) {
     const list = this.targets;
-    if (tool === "scatter") return openScatter(() => { this.follow = true; this.later(); }, this.marked.size ? list : null);
+    if (tool === "scatter") return openScatter(() => this.later(), this.marked.size ? list : null);
     if (tool === "unmark") { this.marked.clear(); return this.render(); }
     if (tool === "markAll") {
       const rows = this.bodies().filter((t) => tabOf(t) === this.tab);
@@ -406,16 +439,16 @@ class LootManager extends ApplicationV2 {
     if (!list.length) return;
     if (tool === "clear") return this.#clear(list);
     if (tool === "inv") {
-      const gear = new Map(list.map((t) => [t.id, (t.actor?.items.contents ?? []).filter((i) => isPhysical(i) && !isNatural(i) && i.type !== "container")]));
+      const gear = new Map(list.map((t) => [t.id, (t.actor?.items.contents ?? []).filter((i) => isPhysical(i) && !isNatural(i) && i.type !== "container" && i.system.quantity !== 0)]));
       if (![...gear.values()].some((g) => g.length)) return ui.notifications.info(L("EmptyInventory"));
-      let added = 0;
+      let added;
       const have = list.filter((t) => gear.get(t.id).length);
       await editBody(have, (r, t) => {
+        if (t === have[0]) added = 0; // запись могла пойти на второй круг
         const old = new Set(r.items.map((x) => `${x.data.type}|${x.data.name}`));
         for (const i of gear.get(t.id)) if (!old.has(`${i.type}|${i.name}`)) { r.items.push(entry(i, true)); added++; }
       });
       if (!added) ui.notifications.info(L("AllAdded"));
-      this.follow = true;
       return this.render();
     }
     if (tool === "browse") {
@@ -424,17 +457,16 @@ class LootManager extends ApplicationV2 {
       const res = await CB.select({ filters: { locked: { documentClass: "Item", types: new Set(["weapon", "equipment", "consumable", "tool", "loot"]) } }, selection: { min: 1, max: 20 } });
       if (!res?.size) return;
       const docs = (await Promise.all([...res].map((u) => fromUuid(u)))).filter(Boolean);
-      return this.add(docs);
+      return this.add(docs, list); // пока выбирали, могли открыть другого моба
     }
     if (tool === "reset") {
       const keyed = list.filter(keyOf);
       if (!keyed.length) return;
       const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: L("Reset") }, content: `<p>${esc(LF("ResetAsk", { name: keyed.map((t) => t.name).join(", ") }))}</p>` });
       if (!ok) return;
-      await editBody(keyed, (r) => resetRecord(r));
       const del = foundry.data.operators.ForcedDeletion.create();
-      for (const t of keyed) await t.update({ [`flags.${MODULE_ID}.${FLAG}.tried`]: del });
-      this.follow = true;
+      for (const t of keyed) if (t.parent?.tokens.has(t.id)) await t.update({ [`flags.${MODULE_ID}.${FLAG}.tried`]: del }, { ...QUIET });
+      await editBody(keyed, (r) => resetRecord(r));
       this.render();
     }
   }

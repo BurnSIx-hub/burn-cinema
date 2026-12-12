@@ -21,9 +21,7 @@
 
   "session-ratings.Chapter.Untitled": "Глава {n}",
 
-  "session-ratings.Status.Draft": "Черновик",
   "session-ratings.Status.Open": "Идёт голосование",
-  "session-ratings.Status.Closed": "Голосование закрыто",
 
   "session-ratings.Form.NewTitle": "Новая глава",
   "session-ratings.Form.EditTitle": "Редактировать главу",
@@ -55,6 +53,9 @@
   "session-ratings.Notify.GotVote": "{user} оценил(а) главу на {score}",
   "session-ratings.Notify.VotingOpen": "Голосование открыто — игроки получили окно оценки.",
   "session-ratings.Notify.KeyMismatch": "Голос не записан: в этом браузере нет ключа, которым зашифрованы прежние голоса главы. Импортируйте ключ через «Ключ шифрования» и попросите игрока проголосовать ещё раз.",
+  "session-ratings.Notify.NoCrypto": "Голос не записан: браузер шифрует оценки только по https или на localhost. Откройте Foundry по такому адресу.",
+  "session-ratings.Notify.VoteNoGM": "В игре нет ГМа — оценку сейчас не записать. Отправьте её, когда он вернётся.",
+  "session-ratings.Notify.VoteClosed": "Голосование за эту главу уже закрыто.",
 
   "session-ratings.Card.Header": "Итоги главы #{n}",
   "session-ratings.Card.Votes": "Проголосовало: {n}",
@@ -68,5 +69,6 @@
   "session-ratings.Key.Warn": "Если потерять ключ — детальную раскладку по игрокам восстановить нельзя (средние баллы в мире сохранятся). Импорт заменит текущий ключ.",
   "session-ratings.Key.DoImport": "Импортировать",
   "session-ratings.Key.Imported": "Ключ импортирован.",
+  "session-ratings.Key.Bad": "Это не ключ шифрования — прежний ключ остался на месте.",
   "session-ratings.Key.CannotDecrypt": "Не удалось расшифровать оценки: на этой машине нет нужного ключа. Импортируйте ключ через «Ключ шифрования»."
 }

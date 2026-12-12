@@ -62,11 +62,17 @@ async function scrubLegacyReports() {
 }
 
 export async function migrateLegacyTexts() {
-  if (!game.user.isGM) return 0;
+  if (!game.user.isGM || game.settings.get(MODULE_ID, "inspectMigrated")) return;
+  await migrateNow();
+  // Больше не проверять: для этого качаются сырыми все сцены мира
+  await game.settings.set(MODULE_ID, "inspectMigrated", true);
+}
+
+async function migrateNow() {
   const scrubbed = await scrubLegacyReports();
   if (scrubbed) console.log(`${MODULE_ID} | осмотр: из ${scrubbed} старых отчётов убрана заметка ГМа`);
   const found = findLegacy(await rawScenes());
-  if (!found.length) return 0;
+  if (!found.length) return;
 
   const entries = {};
   const updates = [];
@@ -90,5 +96,4 @@ export async function migrateLegacyTexts() {
   }
   console.log(`${MODULE_ID} | осмотр: перенесено зон 1.3.0 — ${updates.length}`);
   ui.notifications.info(game.i18n.format("BURNINSPECT.Migrated", { n: updates.length }));
-  return updates.length;
 }

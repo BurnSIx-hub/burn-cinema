@@ -1,9 +1,5 @@
-/**
- * Narrator Text — Foundry VTT v13
- * Отображает текстовые надписи на экранах игроков.
- */
+/** Нарратор: текстовые надписи на экранах игроков. */
 
-const MODULE_ID    = "narrator-text";
 const SOCKET_EVENT = "module.burn-cinema"; // единый канал контейнера
 
 /* ══════════════════════════════════════════════════
@@ -76,12 +72,9 @@ function ensureOverlay() {
 
 function displayNarratorText(payload) {
   const overlay = ensureOverlay();
-  if (!payload.allowStack) overlay.innerHTML = "";
+  overlay.replaceChildren(); // прошлые надписи убираем всегда, иначе новые лягут поверх них
   const messages = Array.isArray(payload.messages) ? payload.messages : [payload];
-  messages.forEach(msg => {
-    const d = { ...payload, ...msg };
-    setTimeout(() => spawnMessage(d, overlay), (d.delay ?? 0) * 1000);
-  });
+  for (const msg of messages) spawnMessage({ ...payload, ...msg }, overlay);
 }
 
 function spawnMessage(d, overlay) {
@@ -106,27 +99,25 @@ function spawnMessage(d, overlay) {
   if (shadows.length) el.style.textShadow = shadows.join(", ");
 
   // Позиция
-  const wPct = d.maxWidth ?? 70;
-  el.style.width = wPct + "%";
-  _applyPosition(el, d.position ?? "middle-center", d.posX ?? 50, d.posY ?? 50, wPct);
+  _applyPosition(el, d.position ?? "middle-center", d.posX ?? 50, d.posY ?? 50, d.maxWidth ?? 70);
 
   // Анимация и текст
   const animIn     = d.animIn         ?? "fade";
   const animOut    = d.animOut        ?? "fade";
-  const fadeInDur  = d.fadeInDuration  ?? 1.5;
+  const fadeInDur  = animIn === "instant" ? 0 : (d.fadeInDuration ?? 1.5);
   const fadeOutDur = d.fadeOutDuration ?? 1.5;
   const showDur    = d.duration        ?? 5;
 
+  el.textContent = d.text ?? "";
+  overlay.appendChild(el);
+  // Длинный текст не должен уходить за нижний край: поднимаем ровно на столько, сколько не влезло.
+  const top = overlay.clientHeight * 0.98 - el.offsetHeight;
+  if (el.offsetTop > top) el.style.top = Math.max(0, top) + "px";
+
   if (animIn === "typewriter") {
-    el.textContent = "";
-    overlay.appendChild(el);
     el.style.opacity = String(opacity);
     _typewriter(el, d.text ?? "", fadeInDur * 1000);
-  } else {
-    el.textContent = d.text ?? "";
-    overlay.appendChild(el);
-    _animIn(el, animIn, fadeInDur, opacity);
-  }
+  } else _animIn(el, animIn, fadeInDur, opacity);
 
   setTimeout(
     () => _animOut(el, animOut, fadeOutDur, opacity, () => el.remove()),
@@ -134,8 +125,10 @@ function spawnMessage(d, overlay) {
   );
 }
 
-// Вычисляет left/top в % без transform — надёжнее для всех анимаций
+// Вычисляет width/left/top в % без transform — надёжнее для всех анимаций
 function _applyPosition(el, pos, customX, customY, wPct) {
+  // У края своя позиция сужает надпись: центр остаётся там, где его поставили.
+  if (pos === "custom") wPct = Math.min(wPct, Math.max(20, 2 * Math.min(customX, 100 - customX)));
   const pad = 4;
   const xL  = pad;
   const xC  = (100 - wPct) / 2;
@@ -157,7 +150,8 @@ function _applyPosition(el, pos, customX, customY, wPct) {
     ? { x: customX - wPct / 2, y: customY }
     : (MAP[pos] ?? MAP["middle-center"]);
 
-  el.style.left      = x + "%";
+  el.style.width     = wPct + "%";
+  el.style.left      = Math.clamp(x, 0, 100 - wPct) + "%";
   el.style.top       = y + "%";
   el.style.transform = "";
 }
@@ -190,13 +184,15 @@ function _animOut(el, type, dur, opacity, onDone) {
 
 function _typewriter(el, text, totalMs) {
   const chars = [...text];
-  if (!chars.length) return;
-  const interval = totalMs / chars.length;
-  let i = 0;
+  if (!chars.length || !(totalMs > 0)) return; // текст уже стоит целиком
+  el.textContent = "";
+  // По часам, а не по числу срабатываний: таймеры отстают, и длинный текст не успевал допечататься.
+  const start = performance.now();
   const timer = setInterval(() => {
-    el.textContent += chars[i++];
-    if (i >= chars.length) clearInterval(timer);
-  }, interval);
+    const n = Math.min(chars.length, Math.ceil((performance.now() - start) / totalMs * chars.length));
+    el.textContent = chars.slice(0, n).join("");
+    if (n >= chars.length || !el.isConnected) clearInterval(timer);
+  }, Math.max(33, totalMs / chars.length));
 }
 
 /* ══════════════════════════════════════════════════
@@ -217,7 +213,8 @@ class NarratorTextApp extends foundry.applications.api.ApplicationV2 {
     super(options);
 
     // История: поддержка миграции старого формата
-    const raw = JSON.parse(localStorage.getItem("narratorTextHistory") ?? "[]");
+    let raw = [];
+    try { raw = JSON.parse(localStorage.getItem("narratorTextHistory")) ?? []; } catch { /* испорчена — начнём заново */ }
     this._history = raw.map(e => {
       if (e?.style && Array.isArray(e?.messages)) return e;
       if (e?.text != null) return {
@@ -248,9 +245,11 @@ class NarratorTextApp extends foundry.applications.api.ApplicationV2 {
   }
 
   _replaceHTML(result, content) {
-    content.innerHTML = "";
-    content.appendChild(result);
+    const top = content.querySelector(".narrator-tab-panel.active")?.scrollTop ?? 0;
+    content.replaceChildren(result);
     this._addListeners(content);
+    const panel = content.querySelector(".narrator-tab-panel.active");
+    if (panel) panel.scrollTop = top;
   }
 
   /* ── HTML ── */
@@ -373,17 +372,18 @@ class NarratorTextApp extends foundry.applications.api.ApplicationV2 {
   }
 
   _buildTargetsHTML() {
-    const active = game.users.filter(u => u.active && !u.isGM);
+    // Выбранный, но вышедший игрок остаётся в списке (тусклым): иначе он выбран, а ГМ этого не видит.
+    const active = game.users.filter(u => !u.isGM && (u.active || this._targets.has(u.id)));
     if (!active.length) return `<div class="narrator-no-players">${L("NoActivePlayers")}</div>`;
 
     const allChecked = this._targets.size === 0;
     const rows = active.map(u => {
       const color = typeof u.color === "string" ? u.color : (u.color?.css ?? "#888888");
       const checked = !allChecked && this._targets.has(u.id);
-      return `<div class="narrator-target-item">
+      return `<div class="narrator-target-item"${u.active ? "" : ' style="opacity:.5"'}>
         <input type="checkbox" id="nt-t-${u.id}" class="nt-target nt-target-p" data-uid="${u.id}"${checked?" checked":""}>
         <label for="nt-t-${u.id}" class="narrator-target-label">
-          <span class="narrator-target-dot" style="background:${color}"></span>${u.name}
+          <span class="narrator-target-dot" style="background:${color}"></span>${this._esc(u.name)}
         </label></div>`;
     }).join("");
 
@@ -475,25 +475,20 @@ class NarratorTextApp extends foundry.applications.api.ApplicationV2 {
       })
     );
 
-    // Таргеты
-    root.querySelectorAll(".nt-target").forEach(cb =>
-      cb.addEventListener("change", () => {
-        const allCb = root.querySelector('[data-uid="all"]');
-        if (cb.dataset.uid === "all") {
-          this._targets.clear();
-          root.querySelectorAll(".nt-target-p").forEach(c => c.checked = false);
-        } else {
-          cb.checked ? this._targets.add(cb.dataset.uid) : this._targets.delete(cb.dataset.uid);
-          if (allCb) allCb.checked = this._targets.size === 0;
-        }
-      })
-    );
+    // Таргеты — один слушатель на список: сам список обновляется, когда игроки входят и выходят
+    root.querySelector("#nt-targets").addEventListener("change", e => {
+      const { uid } = e.target.dataset;
+      if (uid === "all") this._targets.clear();
+      else e.target.checked ? this._targets.add(uid) : this._targets.delete(uid);
+      root.querySelectorAll(".nt-target").forEach(c =>
+        c.checked = c.dataset.uid === "all" ? !this._targets.size : this._targets.has(c.dataset.uid));
+    });
 
     // Режим стека
     root.querySelector("#nt-stack")?.addEventListener("change", e => {
       this._stack = e.target.checked;
       if (!this._stack) this._msgs = [this._msgs[0] ?? this._newMsg()];
-      this.render(true);
+      this.render();
     });
 
     // Поля надписей — делегирование событий
@@ -514,14 +509,14 @@ class NarratorTextApp extends foundry.applications.api.ApplicationV2 {
         if (mi < 0 || !this._msgs[mi]) return;
         if (e.target.classList.contains("nt-msg-pos")) {
           this._msgs[mi].position = e.target.value;
-          this.render(true);
+          this.render();
         }
       });
       msgsEl.addEventListener("click", e => {
         if (e.target.dataset.rm != null) {
           this._msgs.splice(+e.target.dataset.rm, 1);
           if (!this._msgs.length) this._msgs.push(this._newMsg());
-          this.render(true);
+          this.render();
         }
       });
     }
@@ -529,7 +524,7 @@ class NarratorTextApp extends foundry.applications.api.ApplicationV2 {
     // Добавить надпись
     root.querySelector("#nt-add")?.addEventListener("click", () => {
       this._msgs.push(this._newMsg());
-      this.render(true);
+      this.render();
     });
 
     // Стиль
@@ -537,7 +532,7 @@ class NarratorTextApp extends foundry.applications.api.ApplicationV2 {
       s.font = e.target.value; this._updatePreview(root);
     });
     root.querySelector("#nt-size")?.addEventListener("input", e => {
-      s.fontSize = +e.target.value; this._updatePreview(root);
+      s.fontSize = Math.clamp(+e.target.value || DEFAULT_STYLE.fontSize, 10, 200); this._updatePreview(root);
     });
     root.querySelector("#nt-color")?.addEventListener("input", e => {
       s.color = e.target.value; this._updatePreview(root);
@@ -624,7 +619,8 @@ class NarratorTextApp extends foundry.applications.api.ApplicationV2 {
         Object.assign(this._style, e.style);
         this._msgs  = e.messages.map(m => ({ ...m }));
         this._stack = this._msgs.length > 1;
-        this.render(true);
+        this._targets = new Set(e.targets ?? []); // личный текст не должен уйти всем
+        this.render();
       })
     );
     root.querySelectorAll("[data-del]").forEach(btn =>
@@ -655,7 +651,6 @@ class NarratorTextApp extends foundry.applications.api.ApplicationV2 {
   _emit(entry) {
     const payload = {
       ...entry.style,
-      allowStack: entry.messages.length > 1,
       messages:   entry.messages,
       targets:    entry.targets ?? [],
     };
@@ -677,54 +672,40 @@ class NarratorTextApp extends foundry.applications.api.ApplicationV2 {
    ПАНЕЛЬ ИНСТРУМЕНТОВ
 ══════════════════════════════════════════════════ */
 
+// Окно одно на сеанс: закрыли или заслонили — набранный текст и стиль на месте.
+let app = null;
 function openApp() {
   if (!game.user.isGM) return;
-  // v14: foundry.applications.instances хранит все открытые окна по id
-  const existing = foundry.applications.instances.get("narrator-text-app");
-  if (existing) {
-    existing.close();
-  } else {
-    new NarratorTextApp().render({ force: true });
-  }
+  (app ??= new NarratorTextApp()).render({ force: true });
 }
 
-// v13/v14: controls — plain object { tokens: { tools: {...} }, ... }
-// onChange — официальный callback для кнопок-действий (не onClick, не button:true)
+Hooks.on("userConnected", () => {
+  const list = app?.rendered && app.element.querySelector("#nt-targets");
+  if (list) list.innerHTML = app._buildTargetsHTML();
+});
+
 Hooks.on("getSceneControlButtons", controls => {
   if (game.modules.get("burnhub")?.active) return; // с BurnHub кнопка в папке 🔥 Burn
   if (!game.user.isGM) return; // без BurnHub — своя кнопка (как раньше, только ГМ)
-  try {
-    const grp = controls.tokens ?? controls.token;
-    if (!grp?.tools) {
-      console.warn("[narrator-text] Группа токенов не найдена. Ключи:", Object.keys(controls));
-      return;
-    }
-    grp.tools["narrator-text"] = {
-      name:    "narrator-text",
-      title:   "Narrator Text",
-      icon:    "fas fa-scroll",
-      visible: true,
-      order:   999,
-      button:  true,
-      onChange: openApp,
-    };
-  } catch (err) {
-    console.error("[narrator-text] Ошибка регистрации кнопки:", err);
-  }
+  if (controls.tokens?.tools) controls.tokens.tools["narrator-text"] = {
+    name:    "narrator-text",
+    title:   "NARRATOR.Title",
+    icon:    "fas fa-scroll",
+    visible: true,
+    order:   999,
+    button:  true,
+    onChange: openApp,
+  };
 });
 
 /* ══════════════════════════════════════════════════
    ИНИЦИАЛИЗАЦИЯ
 ══════════════════════════════════════════════════ */
 
-Hooks.once("init", () => console.log(`[${MODULE_ID}] init`));
-
-Hooks.once("ready", () => {
-  console.log(`[${MODULE_ID}] ready`);
-  ensureOverlay();
-
+Hooks.once("setup", () => {
   // senderId подставляет сервер: текст нарратора показываем только от ГМа.
   game.socket.on(SOCKET_EVENT, (msg, senderId) => {
+    if (!game.ready) return; // пришедшее во время загрузки ядро повторит
     if (msg?.type !== "showText" || game.user.isGM) return;
     if (!game.users.get(senderId)?.isGM) return;
     const targets = msg.data?.targets ?? [];

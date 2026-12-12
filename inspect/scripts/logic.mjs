@@ -98,6 +98,11 @@ export const isTextKey = (k) => typeof k === "string" && KEY_RE.test(k);
 
 /** Имя главного файла мира: префикс по id мира + 128 бит случайности. */
 export const worldFilePrefix = (worldId) => `world-${String(worldId).replace(/[^A-Za-z0-9_-]/g, "_")}-`;
+/** Файл именно этого мира: мир «para» не берёт файлы мира «para-test». */
+export function isWorldFile(name, worldId) {
+  const p = worldFilePrefix(worldId);
+  return name.startsWith(p) && /^[0-9a-f]{32}\.json$/.test(name.slice(p.length));
+}
 export const newWorldFileName = (worldId) => `${worldFilePrefix(worldId)}${randomHex(16)}.json`;
 
 /** Разбирает содержимое файла хранилища; мусор — пустой набор. */
@@ -116,36 +121,54 @@ export function parseStoreFile(json) {
   return out;
 }
 
+const sameSecret = (a, b) => SECRET_FIELDS.every((f) => a[f] === b[f]);
+
 /**
- * Сводит файлы хранилища в один набор. Файлы мира (по префиксу) главнее
- * остальных (выгрузки Картографа и пр.); среди равных — по имени.
+ * Сводит файлы хранилища в один набор. Файл мира главнее остальных (выгрузки
+ * Картографа и пр.), но только для зон, которые ГМ правил в Foundry: они
+ * перечислены в нём в edited. Остальные тексты лежат там копией, и свежая
+ * выгрузка их обновляет. В файлах без этого списка правленым считается всё,
+ * что отличается от выгрузки.
  * @param {{name: string, data: object|string}[]} files
  * @param {string} worldId
- * @returns {{zones: Record<string, object>, mainFile: string|null}}
+ * @returns {{zones: Record<string, object>, mainFile: string|null, edited: Set<string>, kept: Set<string>}}
+ *   kept — ключи, которые уже лежат в файле мира
  */
 export function mergeStore(files, worldId) {
-  const prefix = worldFilePrefix(worldId);
-  const list = [...files].sort((a, b) => {
-    const am = a.name.startsWith(prefix), bm = b.name.startsWith(prefix);
-    if (am !== bm) return am ? 1 : -1;
-    return a.name.localeCompare(b.name);
-  });
+  const list = [...files].sort((a, b) => a.name.localeCompare(b.name));
   const zones = {};
+  for (const f of list) if (!isWorldFile(f.name, worldId)) Object.assign(zones, parseStoreFile(f.data));
+  const edited = new Set(), kept = new Set();
   let mainFile = null;
   for (const f of list) {
-    Object.assign(zones, parseStoreFile(f.data));
-    if (f.name.startsWith(prefix)) mainFile = f.name;
+    if (!isWorldFile(f.name, worldId)) continue;
+    mainFile = f.name;
+    const marks = editedKeys(f.data);
+    for (const [k, v] of Object.entries(parseStoreFile(f.data))) {
+      kept.add(k);
+      const ext = zones[k];
+      if (marks ? marks.has(k) : !ext || !sameSecret(ext, v)) edited.add(k);
+      if (!ext || edited.has(k)) zones[k] = v;
+    }
   }
-  return { zones, mainFile };
+  return { zones, mainFile, edited, kept };
 }
 
-/** Содержимое главного файла мира: только ключи, которые есть в мире. */
-export function buildStoreFile(zones, usedKeys) {
+/** Список edited из файла мира; null — файл старый, списка нет. */
+function editedKeys(json) {
+  try {
+    const list = (typeof json === "string" ? JSON.parse(json) : json)?.edited;
+    return Array.isArray(list) ? new Set(list) : null;
+  } catch { return null; }
+}
+
+/** Содержимое главного файла мира: тексты по ключам keys, edited — правленые в Foundry. */
+export function buildStoreFile(zones, keys, edited = new Set()) {
   const out = {};
-  for (const k of [...usedKeys].sort()) {
+  for (const k of [...keys].sort()) {
     if (zones[k] && isTextKey(k)) out[k] = normalizeSecret(zones[k]);
   }
-  return { version: STORE_VERSION, zones: out };
+  return { version: STORE_VERSION, zones: out, edited: [...edited].filter((k) => k in out).sort() };
 }
 
 /** Ключ памяти осмотра: персонаж, иначе токен, иначе пользователь. */

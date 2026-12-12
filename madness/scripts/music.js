@@ -18,6 +18,8 @@
  * возвращают false, остальной модуль работает как раньше.
  */
 
+import { fileTitle } from "./constants.js";
+
 const LM_SOCKET = "module.lazy-music";
 /** Метка на классе PlayerReceiver: патч уже стоит (храним в ней оригиналы). */
 const PATCHED = Symbol.for("burn-cinema.madness.lazyMusicPatch");
@@ -39,7 +41,10 @@ let _lock = false;      // изоляция: общая музыка не пер
 let _internal = false;  // идёт наш собственный вызов — пропускаем сквозь патч
 let _trackKey = null;   // какой трек безумия играет (чтобы не перезапускать тот же)
 let _run = null;        // запуск ГМ: трек + момент нажатия «Включить у цели»
-let _spentRun = null;   // этот запуск уже сменила общая музыка — не повторять
+const SPENT = "burn-cinema.madnessSpentRun"; // запуск, который уже сменила общая музыка: не повторять и после F5
+let _sharedId = null;   // id общего трека: его же пауза и повтор трек безумия не сменяют
+let _failed = false;    // трек не заиграл (удалён, запрещён к показу) — сказать ГМ
+let _length = 0;        // длина файла, с: конец трека отличаем от паузы системы
 let _sharedTitle = "";  // название общего трека — его и показывает мини-плеер
 let _onChange = null;   // играет ли трек безумия — сообщить движку
 let _track = null;      // payload трека безумия — чтобы повторить его по окончании
@@ -79,6 +84,8 @@ function showTitle(title) {
  */
 function ensurePatched() {
   _patching ??= (async () => {
+    // Выключенный модуль с диска тоже импортируется, но играть в нём некому управлять.
+    if (!game.modules.get("lazy-music")?.active) return false;
     const PR = (await importLM("player-receiver.mjs"))?.PlayerReceiver;
     if (!PR) return false;
     _mini = (await importLM("mini-player.mjs", { optional: true }))?.LMMini ?? null;
@@ -98,7 +105,8 @@ function ensurePatched() {
       if (_internal || !_trackKey) return _orig[name](...args);
 
       const shared = sharedTrackOf(name, args);
-      if (shared) _sharedTitle = shared.displayTitle || shared.title || "";
+      const same = !!shared && idOf(shared) === _sharedId;
+      if (shared) { _sharedTitle = shared.displayTitle || shared.title || ""; _sharedId = idOf(shared); }
 
       if (_lock) {
         // Громкость Мастера из состояния всё равно применяем.
@@ -108,10 +116,18 @@ function ensurePatched() {
       }
       // Без изоляции пауза и перемотка относятся к общему треку, не к нашему.
       if (name === "pause" || name === "seek") return;
+      // Ответ на state-request и тот же трек после паузы или на повторе — не новая музыка.
+      if (name === "restoreState") {
+        PR.setGMVolume(args[0]?.gmVolume ?? 1);
+        showTitle(_sharedTitle);
+        return;
+      }
+      if (name === "play" && same) return showTitle(_sharedTitle);
 
       // Без изоляции новый общий трек (или стоп) сменяет трек безумия.
-      _spentRun = _run;
+      try { sessionStorage.setItem(SPENT, _run); } catch { /* без памяти — просто повторится после F5 */ }
       _trackKey = null;
+      _track = null;
       _run = null;
       const result = _orig[name](...args);
       changed();
@@ -132,10 +148,16 @@ function ensurePatched() {
  */
 function watchEnd() {
   if (_watch) return;
+  let idle = 0;
   _watch = setInterval(() => {
     if (!_trackKey || !_track) { clearInterval(_watch); _watch = null; return; }
     const st = _receiver?.status?.();
+    // Десять секунд стоим на нуле — трек не заиграл.
+    idle = !st || (st.paused && st.pos < 1) ? idle + 1 : 0;
+    if (_failed !== idle >= 5) { _failed = idle >= 5; changed(); }
     if (!st?.paused || st.pos < 1 || _receiver._intentionalPause) return;
+    // Файл остановила система (наушники, клавиша паузы) — продолжит сам Lazy Music, с того же места.
+    if (st.mode === "stream" && _length && st.pos < _length - 2) return;
     // У YouTube «не играет» — это и буферизация; конец — только состояние ENDED (0).
     if (st.mode === "yt" && window.YT?.get?.("lazy-music-yt-player")?.getPlayerState?.() !== 0) return;
     _internal = true;
@@ -147,6 +169,23 @@ function watchEnd() {
       _internal = false;
     }
   }, 2000);
+}
+
+const idOf = (t) => t?.videoId ?? t?.id ?? null;
+const spentRun = () => { try { return sessionStorage.getItem(SPENT); } catch { return null; } };
+
+/** Узнать длину файла: плеер Lazy Music её не сообщает. */
+function measure(track) {
+  _length = 0;
+  if (!track.streamUrl) return;
+  const a = new Audio();
+  a.preload = "metadata";
+  a.onloadedmetadata = () => {
+    if (_track === track && Number.isFinite(a.duration)) _length = a.duration;
+    a.removeAttribute("src");
+    a.load();
+  };
+  a.src = track.streamUrl;
 }
 
 /** Ключ трека — чтобы повторная синхронизация не перезапускала ту же композицию. */
@@ -162,9 +201,10 @@ function trackKey(t) {
 function payloadFor(track) {
   const p = { ...track, position: 0 };
   if (!p.videoId && !p.id && p.streamUrl) {
-    const base = String(p.streamUrl).split("?")[0].split(/[\\/]/).pop().replace(/\.[^.]+$/, "");
-    // Файлы кэша Lazy Music названы по id ролика YouTube.
-    if (/^[A-Za-z0-9_-]{11}$/.test(base)) p.videoId = p.id = base;
+    const base = fileTitle(p.streamUrl);
+    // Файлы кэша Lazy Music: «Исполнитель — Название [id ролика]», в старых версиях — просто id.
+    const id = /^(?:.* )?\[([A-Za-z0-9_-]{11})\]$/.exec(base)?.[1] ?? (/^[A-Za-z0-9_-]{11}$/.test(base) ? base : null);
+    if (id) p.videoId = p.id = id;
     else p.id = `file:${base}`;
   }
   if (p.streamUrl && p.gain == null && _loudness) p.gain = _loudness.gain(p.videoId ?? p.id);
@@ -184,13 +224,14 @@ export async function startMadnessMusic(track, { isolate = true, since = null } 
 
   const key = trackKey(track);
   const run = `${key}#${since ?? ""}`;
-  if (run === _spentRun) return true; // общая музыка уже сменила этот запуск
+  if (run === spentRun()) return true; // общая музыка уже сменила этот запуск
   _lock = !!isolate;
   if (key === _trackKey) { _run = run; return true; } // уже играет — не дёргаем заново
 
   if (!_trackKey) {
     const cur = window._lmCurrentTrack;
     _sharedTitle = cur?.displayTitle || cur?.title || "";
+    _sharedId = idOf(cur);
   }
   _internal = true;
   try {
@@ -199,6 +240,8 @@ export async function startMadnessMusic(track, { isolate = true, since = null } 
     _trackKey = key;
     _track = track;
     _run = run;
+    _failed = false;
+    measure(track);
   } finally {
     _internal = false;
   }
@@ -209,7 +252,6 @@ export async function startMadnessMusic(track, { isolate = true, since = null } 
 
 /** Заглушить трек безумия и вернуть цель к общей музыке. */
 export async function stopMadnessMusic() {
-  _spentRun = null;
   // Трек безумия не играет — ничего не трогаем. Иначе каждая синхронизация
   // (любая правка колоды) обрывала бы цели общую музыку.
   if (!_trackKey) { _lock = false; return; }
@@ -226,19 +268,18 @@ export async function stopMadnessMusic() {
   _trackKey = null;
   _track = null;
   _run = null;
+  _failed = false;
   changed();
 
-  // Попросить у ГМ актуальное состояние общей музыки — цель «возвращается в строй».
-  // (Работает для игроков; ГМ, тестирующий на себе, к себе же не обращается.)
-  try {
-    if (!game.user.isGM) {
-      game.socket.emit(LM_SOCKET, { action: "state-request", payload: {}, senderId: game.user.id, targetId: null });
-    }
-  } catch (_e) { /* Lazy Music мог быть выключен */ }
+  // Попросить у ведущего музыку ГМ её состояние — цель «возвращается в строй».
+  game.socket.emit(LM_SOCKET, { action: "state-request", payload: {}, senderId: game.user.id, targetId: null });
 }
 
 /** Играет ли сейчас трек безумия (для статуса у ГМ). */
 export function isMadnessMusicOn() { return !!_trackKey; }
+
+/** Трек включён, но так и не заиграл. */
+export function isMadnessMusicFailed() { return !!_trackKey && _failed; }
 
 /** Движок узнаёт, что трек безумия начался или кончился. */
 export function onMadnessMusicChange(fn) { _onChange = fn; }
@@ -262,7 +303,8 @@ export async function currentLazyMusicTrack() {
       position: 0
     };
     // Relay-режим: относительный путь к кэшу — каждый клиент качает со своего Foundry.
-    if (app._relayUrl) out.streamUrl = app._relayUrl;
+    // Пока новый трек качается, там ещё файл прошлого.
+    if (app._relayUrl && app._loadingId !== t.id) out.streamUrl = app._relayUrl;
     return out;
   } catch (_e) {
     return null;
@@ -284,8 +326,8 @@ export function parseTrackInput(input) {
     return { source: "youtube", videoId: id, id, title: id, displayTitle: id, position: 0 };
   }
 
-  if (/\.(m4a|mp3|ogg|wav|webm|opus|flac)(\?.*)?$/i.test(s)) {
-    const name = s.split("?")[0].split(/[\\/]/).pop().replace(/\.[^.]+$/, "");
+  if (/\.(m4a|aac|mp3|ogg|wav|webm|opus|flac)(\?.*)?$/i.test(s)) {
+    const name = fileTitle(s);
     return { streamUrl: s, title: name, displayTitle: name, position: 0 };
   }
   return null;

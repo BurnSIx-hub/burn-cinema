@@ -50,9 +50,7 @@
 ## API
 
 ```js
-const api = game.modules.get("session-ratings").api;
-api.open();               // окно «Оценки глав»
-api.openVote(chapterId);  // окно оценки конкретной главы
+game.burnCinema.openRatings(); // окно «Оценки глав»
 ```
 
 Автор: Vyazn & Claude.

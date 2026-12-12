@@ -76,10 +76,11 @@ export function normalizeRecord(src = {}) {
     coins: {
       den: DENOMS.includes(c.den) ? c.den : "gp", now, max,
       found: Math.min(max, Math.max(now, int(c.found, now))),
-      taken: int(c.taken, 0)
+      taken: int(c.taken, 0),
+      hand: !!c.hand        // число вписал ГМ: «Раскидать» его не меняет
     },
     items: Array.isArray(s.items) ? s.items.map(normalizeItem) : [],
-    check: { on: k.on !== false, skill: str(k.skill) || "prc", dc: int(k.dc, 12, 0, 40) },
+    check: { on: k.on !== false, skill: str(k.skill) || "prc", dc: int(k.dc, 12, 0, 40), hand: !!k.hand },
     harvest: !!s.harvest,
     split: s.split !== false,
     equip: { on: e.on !== false, pct: int(e.pct, 0, 0, 100), rolled: !!e.rolled }

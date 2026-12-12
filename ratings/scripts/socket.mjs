@@ -3,94 +3,69 @@
  *
  * Message flow:
  *   GM  → all : { t:"openVote",  chapterId }   players auto-open the vote dialog
- *   GM  → all : { t:"closeVote", chapterId }   players close any open dialog
- *   GM  → all : { t:"refresh" }                everyone re-renders open windows
- *   player→GM : { t:"vote", chapterId, userId, scores }  GM stores it
+ *   GM  → all : { t:"closeVote", chapterId }   everyone closes the open dialog
+ *   player→GM : { t:"vote", chapterId, scores }  GM stores it
+ *
+ * Окно «Оценки глав» обновляется само: запись настройки приходит всем (main.mjs).
  */
 
-import { MODULE_ID, recordVote, fmtScore, i18n } from "./store.mjs";
+import { recordVote, fmtScore, mean, i18n } from "./store.mjs";
 
-export const CHANNEL = "module.burn-cinema"; // единый канал контейнера
+const CHANNEL = "module.burn-cinema"; // единый канал контейнера
 
-let _openVoteDialog = null; // injected by main.mjs to avoid a circular import
-let _refreshApps = null;
+let dialogs = null; // {open, close} — injected by main.mjs to avoid a circular import
 
-export function wireSocket({ openVoteDialog, refreshApps }) {
-  _openVoteDialog = openVoteDialog;
-  _refreshApps = refreshApps;
+export function wireSocket(voteDialogs) {
+  dialogs = voteDialogs;
   game.socket.on(CHANNEL, onMessage);
 }
 
 /**
  * senderId подставляет сервер — подделать его нельзя. Команды окнам шлёт только
- * ГМ; голос пишется за отправителя (userId из пакета не берём) и только
- * в открытую главу.
+ * ГМ; голос пишется за отправителя и только в открытую главу.
  */
 async function onMessage(msg, senderId) {
-  if (!msg || typeof msg !== "object") return;
+  if (!game.ready || !msg || typeof msg !== "object") return; // пришедшее во время загрузки ядро повторит
   const sender = game.users.get(senderId);
   if (!sender) return;
-  if (msg.t !== "vote" && !sender.isGM) return;
-  switch (msg.t) {
-    case "openVote":
-      // Players (and any non-GM) get the rating dialog popped for them.
-      if (!game.user.isGM) _openVoteDialog?.(msg.chapterId);
-      break;
-    case "closeVote":
-      _closeVoteDialogs(msg.chapterId);
-      _refreshApps?.();
-      break;
-    case "refresh":
-      _refreshApps?.();
-      break;
-    case "vote":
-      // Only the GM writes. If several GMs are online, the primary one wins.
-      if (game.user.isGM && game.users.activeGM?.isSelf !== false) {
-        await handleIncomingVote({ ...msg, userId: senderId });
-      }
-      break;
-  }
+  if (msg.t === "vote") {
+    // Only the GM writes. If several GMs are online, the primary one wins.
+    if (game.users.activeGM?.isSelf) await storeVote(msg.chapterId, senderId, msg.scores);
+  } else if (!sender.isGM) return;
+  // Players (and any non-GM) get the rating dialog popped for them.
+  else if (msg.t === "openVote") { if (!game.user.isGM) dialogs.open(msg.chapterId); }
+  else if (msg.t === "closeVote") dialogs.close(msg.chapterId);
 }
 
-async function handleIncomingVote({ chapterId, userId, scores }) {
+async function storeVote(chapterId, userId, scores) {
   const ch = await recordVote(chapterId, userId, scores, { openOnly: true });
-  if (!ch) return;
-  const voter = game.users.get(userId);
+  if (!ch) return false;
   ui.notifications?.info(
     i18n("Notify.GotVote", {
-      user: voter?.name ?? userId,
-      score: fmtScore(mean(Object.values(scores ?? {})))
+      user: game.users.get(userId)?.name ?? userId,
+      score: fmtScore(mean(Object.values(scores ?? {}).map(Number)))
     })
   );
-  _refreshApps?.();
-  broadcast({ t: "refresh" });
-}
-
-function mean(nums) {
-  const arr = nums.filter((n) => Number.isFinite(Number(n))).map(Number);
-  return arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null;
-}
-
-function _closeVoteDialogs(chapterId) {
-  for (const app of Object.values(ui.windows ?? {})) {
-    if (app?.options?.classes?.includes("session-ratings-vote")) {
-      if (!chapterId || app.chapterId === chapterId) app.close();
-    }
-  }
-  // ApplicationV2 instances aren't always in ui.windows; also sweep the registry.
-  for (const app of foundry.applications.instances?.values?.() ?? []) {
-    if (app?.constructor?.name === "VoteApp" && (!chapterId || app.chapterId === chapterId)) {
-      app.close();
-    }
-  }
+  return true;
 }
 
 /** Send to everyone else. */
-export function broadcast(msg) {
+function broadcast(msg) {
   game.socket.emit(CHANNEL, msg);
 }
 
-/** Player → GM: submit a vote. */
-export function sendVote(chapterId, scores) {
-  broadcast({ t: "vote", chapterId, userId: game.user.id, scores });
+/** ГМ: открыть окно оценки игрокам. */
+export const callVote = (chapterId) => broadcast({ t: "openVote", chapterId });
+
+/** ГМ: закрыть окна оценки у всех и у себя (своё сообщение сокет не возвращает). */
+export function endVote(chapterId) {
+  broadcast({ t: "closeVote", chapterId });
+  dialogs.close(chapterId);
+}
+
+/** Submit a vote. Голос ГМа, который сам их и пишет, идёт мимо сокета. → записан или отправлен */
+export async function sendVote(chapterId, scores) {
+  if (game.users.activeGM?.isSelf) return storeVote(chapterId, game.user.id, scores);
+  broadcast({ t: "vote", chapterId, scores });
+  return true;
 }

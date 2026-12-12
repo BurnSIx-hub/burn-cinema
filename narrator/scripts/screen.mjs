@@ -137,7 +137,7 @@ function leave(item, ms) {
   if (move) item.querySelector(".ntr-cap")?.animate([{}, { transform: move }], { duration: ms, easing: "ease-in", fill: "forwards" });
   const sky = out === "fade" && item.classList.contains("ntr-chapter");
   if (sky) unwindSky(item, ms); // подложка ждёт, пока смотаются линии
-  const a = item.animate(sky || fx ? [{}, { opacity: 1, offset: 0.4 }, { opacity: 0 }] : [{}, { opacity: 0 }], { duration: ms, easing: "ease-in", fill: "forwards" });
+  const a = item.animate(sky || fx ? [{}, { opacity: 1, offset: item.fx?.keep ?? 0.4 }, { opacity: 0 }] : [{}, { opacity: 0 }], { duration: ms, easing: "ease-in", fill: "forwards" });
   a.onfinish = a.oncancel = () => item.remove();
 }
 

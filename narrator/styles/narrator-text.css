@@ -34,7 +34,7 @@
 }
 .ntr-rune-a::before, .ntr-rune-b::after { opacity: 1; }
 .ntr-told { animation: ntr-told 1s ease-out; }
-.ntr-many .g, .ntr-many .g::before, .ntr-many .g::after { animation: none; text-shadow: none; } /* длинный текст: свечение сотен букв тормозит */
+.ntr-many .g { animation: none; } .ntr-many .g::before, .ntr-many .g::after { text-shadow: none; } /* длинный текст: свечение сотен букв тормозит */
 @keyframes ntr-told { 0%, 20% { text-shadow: 0 0 .1em currentColor, 0 0 .4em currentColor; } }
 .ntr-fx-def { position: absolute; width: 0; height: 0; overflow: hidden; }
 .ntr-grains { position: absolute; max-width: none; pointer-events: none; }

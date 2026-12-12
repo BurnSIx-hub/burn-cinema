@@ -1,15 +1,18 @@
 /**
  * Нарратор: эффекты на тексте. Текст остаётся обычным текстом: одни эффекты — SVG-фильтр поверх него,
- * другие двигают и подменяют буквы. Поэтому они ложатся на любой вид, шрифт и появление.
+ * другие двигают и перекрывают буквы. Поэтому они ложатся на любой вид, шрифт и появление.
  *
  * У каждого эффекта: fps — как часто меняется картинка, letters — нужны ли отдельные буквы,
- * svg(em) — фильтр (размеры в долях кегля), frame(s) — кадр. В кадр приходят:
+ * svg(em) — фильтр (размеры в долях кегля), side и below — сколько кеглей ему нужно сбоку и снизу,
+ * begin(s) — перед первым кадром, frame(s) — кадр, end(s) — убрать за собой, out(ms) — сколько длится уход,
+ * keep — какую долю ухода подложка ещё держится. В кадр приходят:
  *   t — секунды от начала, p — сила (1 — обычная), in — насколько ещё идёт появление (1…0),
  *   out — насколько ушла (0…1), em — кегль в px, n — узлы фильтра по имени, units — буквы,
- *   built — номер сборки: сменился — размеры текста другие.
+ *   built — номер сборки: сменился — размеры текста другие, still — кадр один: анимации отключены.
  */
 
 const RUNES = "ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ";
+const LETTER = /[\p{L}\p{N}]/u;
 const MAX_LETTERS = 700; // длиннее — работаем словами, а не буквами
 
 let uid = 0;
@@ -57,12 +60,13 @@ function imprint({ text, em, w, h }) {
   const walker = document.createTreeWalker(still, NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) {
     const { data } = walker.currentNode;
-    for (let i = 0; i < data.length; i++) {
-      if (/\s/.test(data[i])) continue;
-      range.setStart(walker.currentNode, i); range.setEnd(walker.currentNode, i + 1);
+    let i = 0;
+    for (const ch of data) {
+      range.setStart(walker.currentNode, i); range.setEnd(walker.currentNode, i += ch.length);
+      if (/\s/.test(ch)) continue;
       const r = range.getBoundingClientRect();
       const x = (r.left - home.left) / zoom * k + pad, y = (r.top - home.top) / zoom * k + pad;
-      c.fillText(data[i], x, y + rise);
+      c.fillText(ch, x, y + rise);
       boxes.push([x, y, r.width / zoom * k, r.height / zoom * k]);
     }
   }
@@ -151,7 +155,7 @@ function flow(s, r) {
     else {
       const d = t - r.next - way;
       if (d < 0.75) fall = { y: y + 5.2 * em * d * d, k: 1 - d / 0.75, d };
-      else { r.next = t + rnd(7, 2.2); }
+      else r.next = t + rnd(7, 2.2);
     }
   }
   const head = r.r * (r.long ? 1.5 : 1.25) * (1 - 0.2 * clamp(y / (em * 1.6))) * (0.35 + 0.65 * swell) * (fall ? 1 - 0.18 * Math.sin(Math.PI * fall.k) : 1);
@@ -182,7 +186,7 @@ const LIFE = 0.45; // доля ухода, которую крупинка пр�
 
 /** Холст для крупинок поверх текста и сами крупинки: каждая помнит своё место в букве. */
 function grind(s) {
-  const { text, em, p } = s, { W, H, k, pad, ink } = imprint(s);
+  const { text, em } = s, { W, H, k, pad, ink } = imprint(s);
   s.dust?.cv.remove();
   const cv = document.createElement("canvas"), side = 3.4 * em, top = 2.2 * em;
   const w = s.w + 2 * side, h = s.h + 2 * top, q = Math.min(devicePixelRatio || 1, Math.sqrt(5e6 / (w * h)));
@@ -198,7 +202,7 @@ function grind(s) {
   }
   const many = Math.min(5200, spots.length * 1.4), grains = [], span = s.w + 4.8 * em;
   for (let i = 0; i < many; i++) {
-    const [x, y] = spots[Math.floor(rnd(spots.length))], g = grain1(x + rnd(0.5, -0.5) / k, y + rnd(0.5, -0.5) / k, em);
+    const [x, y] = pick(spots), g = newGrain(x + rnd(0.5, -0.5) / k, y + rnd(0.5, -0.5) / k, em);
     g.at = (1 - LIFE) * clamp((s.w + 2.4 * em - x + rnd(0.7, -0.7) * em) / span);
     g.life = LIFE * rnd(1, 0.55);
     grains.push(g);
@@ -207,33 +211,27 @@ function grind(s) {
   ctx.setTransform(q, 0, 0, q, side * q, top * q);
   const [cr, cg, cb] = getComputedStyle(text).color.match(/[\d.]+/g).map(Number), light = cr + cg + cb > 380;
   const tone = (m, to) => `rgb(${[cr, cg, cb].map((c) => Math.round(c + (to - c) * m)).join()})`;
-  return { cv, ctx, grains, edge, loose: [], owed: 0, built: s.built, side, top, p, inks: [tone(0, 0), light ? tone(0.28, 40) : tone(0.22, 190), light ? tone(0.12, 255) : tone(0.35, 0)] };
+  return { cv, ctx, grains, edge, loose: [], owed: 0, built: s.built, side, top, inks: [tone(0, 0), light ? tone(0.28, 40) : tone(0.22, 190), light ? tone(0.12, 255) : tone(0.35, 0)] };
 }
 
 /** Крупинка: пыль или, изредка, чешуйка покрупнее, которая кувыркается. */
-function grain1(x, y, em) {
+function newGrain(x, y, em) {
   const flake = Math.random() < 0.1;
   return { x, y, flake, size: Math.max(0.9, (flake ? rnd(0.05, 0.026) : 0.011 + 0.02 * Math.random() ** 2) * em), far: rnd(1.25, 0.45), lift: rnd(0.75, -0.1), ink: Math.floor(rnd(3)), turn: rnd(6.3), spin: rnd(9, -9) };
 }
 
-/** Где крупинка после доли полёта v: её тянет ветер, а соседние закручивает вместе — выходят пряди, а не каша. */
-function drift(g, v, t, em, out) {
-  const X = g.x / em, Y = g.y / em, go = v ** 1.5;
-  const a = Math.sin(X * 0.9 + Y * 1.7 + t * 0.8 + v * 2.4), b = Math.sin(X * 1.6 - Y * 1.1 - t * 0.6 + v * 3.1);
-  out.x = g.x + em * go * (2.5 * g.far + 0.55 * a * v);
-  out.y = g.y + em * go * (-0.75 * g.lift + 0.62 * b + 0.28 * a);
-}
-
-const spot = { x: 0, y: 0 };
+/** Крупинка после доли полёта v: её тянет ветер, а соседние закручивает вместе — выходят пряди, а не каша. */
 function speck({ ctx, inks }, g, v, alpha, t, em) {
-  drift(g, v, t, em, spot);
+  const X = g.x / em, Y = g.y / em, go = em * v ** 1.5;
+  const sway = Math.sin(X * 0.9 + Y * 1.7 + t * 0.8 + v * 2.4), heave = Math.sin(X * 1.6 - Y * 1.1 - t * 0.6 + v * 3.1);
+  const x = g.x + go * (2.5 * g.far + 0.55 * sway * v), y = g.y + go * (-0.75 * g.lift + 0.62 * heave + 0.28 * sway);
   ctx.globalAlpha = alpha; ctx.fillStyle = inks[g.ink];
   const z = g.size * (1 - 0.45 * v);
-  if (!g.flake) { ctx.fillRect(spot.x - z / 2, spot.y - z / 2, z, z); return; }
+  if (!g.flake) { ctx.fillRect(x - z / 2, y - z / 2, z, z); return; }
   const a = g.turn + g.spin * v, c = Math.cos(a) * z, n = Math.sin(a) * z, flat = 0.25 + 0.75 * Math.abs(Math.cos(a * 1.7));
   ctx.beginPath();
-  ctx.moveTo(spot.x + c, spot.y + n); ctx.lineTo(spot.x - n * flat, spot.y + c * flat);
-  ctx.lineTo(spot.x - c * 0.8, spot.y - n * 0.8); ctx.lineTo(spot.x + n * flat * 0.6, spot.y - c * flat * 0.6);
+  ctx.moveTo(x + c, y + n); ctx.lineTo(x - n * flat, y + c * flat);
+  ctx.lineTo(x - c * 0.8, y - n * 0.8); ctx.lineTo(x + n * flat * 0.6, y - c * flat * 0.6);
   ctx.fill();
 }
 
@@ -282,7 +280,7 @@ const FX = {
   runes: {
     fps: 30, letters: true, out: (ms) => (ms < 500 ? ms * 2 : Math.max(1300, ms)),
     begin(s) {
-      s.units = s.units.filter(({ el }) => /[\p{L}\p{N}]/u.test(el.textContent));
+      s.units = s.units.filter(({ el }) => LETTER.test(el.textContent));
       s.text.classList.toggle("ntr-many", s.units.length > 260);
       s.units.forEach((u, i) => {
         u.real = u.el.textContent; u.until = 0;
@@ -297,7 +295,7 @@ const FX = {
         const alien = (s.appear && s.t < u.from) || s.t < u.until || s.out * 1.8 > u.gone;
         if (alien && (!u.alien || s.t > u.turn)) { // новая руна проступает, прежняя тает
           u.side = u.side === "a" ? "b" : "a"; u.turn = s.t + rnd(1, 0.4) * slow;
-          u.el.dataset[u.side] = [...u.real].map((c) => (/[\p{L}\p{N}]/u.test(c) ? pick([...RUNES]) : c)).join("");
+          u.el.dataset[u.side] = [...u.real].map((c) => (LETTER.test(c) ? pick(RUNES) : c)).join("");
           u.el.className = `g ntr-rune ntr-rune-${u.side}`;
         } else if (!alien && u.alien) u.el.className = "g ntr-told";
         u.alien = alien;
@@ -311,7 +309,8 @@ const FX = {
     begin(s) {
       const most = s.text.textContent.length > MAX_LETTERS ? 90 : 220; // в длинном тексте дрожат не все: двигать всё сразу тяжело
       s.units = s.units.filter(() => Math.random() < most / s.units.length);
-      s.k = 0; for (const u of s.units) Object.assign(u, { a: rnd(6.3), b: rnd(6.3), c: rnd(6.3), fa: rnd(40, 28), fb: rnd(62, 48) });
+      s.k = 0;
+      for (const u of s.units) Object.assign(u, { a: rnd(6.3), b: rnd(6.3), c: rnd(6.3), fa: rnd(40, 28), fb: rnd(62, 48) });
     },
     frame(s) {
       const { t, p } = s, e = bursts(s, [1.2, 3.2], [0.35, 0.9]), dt = Math.min(0.1, t - (s.then ?? t));
@@ -383,7 +382,7 @@ const FX = {
     svg: (em) => `${noise("chip", Math.min(0.5, 9 / em), Math.min(0.5, 9 / em), 2)}<feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  1 0 0 0 0" result="n"/>
       ${noise("tongue", 0.9 / em, 1.3 / em)}<feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 1 0 0 0" result="n2"/><feComposite in="n" in2="n2" operator="arithmetic" k2=".7" k3=".3" result="nn"/>
       <feFlood data-n="wall" flood-color="#fff"/><feGaussianBlur stdDeviation="${em} 0" result="k"/>
-      <feComposite data-n="bite" in="k" in2="nn" operator="arithmetic" result="keep"/><feComposite in="SourceGraphic" in2="keep" operator="in"/>`,
+      <feComposite data-n="bite" in="k" in2="nn" operator="arithmetic" k2="9" k3="9" result="keep"/><feComposite in="SourceGraphic" in2="keep" operator="in"/>`,
     begin(s) { s.lead = parseFloat(getComputedStyle(s.text).getPropertyValue("--lead")) / 1000 || 0; },
     frame(s) {
       const { n, em, t, p } = s;
@@ -397,7 +396,7 @@ const FX = {
       if (was !== s.was) { // пока текст просто стоит, фильтр не пересчитываем
         s.was = was;
         set(n.wall, { x: -s.mx - 6 * em, y: -s.my, width: Math.max(0.01, x + s.mx + 6.9 * em), height: s.h + 4 * em });
-        set(n.bite, { k2: 9, k3: 9, k4: -9 * (1 + nib) });
+        set(n.bite, { k4: -9 * (1 + nib) });
       }
       ctx.clearRect(-D.side, -D.top, s.w + 2 * D.side, s.h + 2 * D.top);
       if (s.still) { // застывший миг: несколько крупинок уже в воздухе
@@ -411,7 +410,7 @@ const FX = {
       // Понемногу осыпается всё время
       if (e < 0.3 && D.edge.length) for (D.owed += dt * Math.min(150, 18 + D.edge.length / 30) * p; D.owed > 1; D.owed--) {
         const [gx, gy] = pick(D.edge);
-        if (gx < x - em) D.loose.push(Object.assign(grain1(gx, gy, em), { t0: t, live: rnd(2.8, 1.5) }));
+        if (gx < x - em) D.loose.push(Object.assign(newGrain(gx, gy, em), { t0: t, live: rnd(2.8, 1.5) }));
       }
       D.loose = D.loose.filter((g) => t - g.t0 < g.live);
       for (const g of D.loose) { const v = (t - g.t0) / g.live; speck(D, g, v, Math.min(1, v * 9) * (v < 0.4 ? 1 : (1 - v) / 0.6), g.t0, em); }
@@ -435,6 +434,7 @@ const FX = {
       if (s.built !== s.runs?.built) s.runs = bleed(s);
       for (const r of s.runs) flow(s, r);
     },
+    end({ text }) { text.querySelector(".ntr-runs")?.remove(); },
   },
 };
 
@@ -466,12 +466,13 @@ export function dressFx(text, id) {
  */
 export function startFx(text, { fx, power = 1, appear = 0 }) {
   const def = FX[fx], s = { text, p: power, appear, t: 0, in: 0, out: 0, built: 0 };
-  let svg = null, dead = false, size = "", leaveAt = null, leaveFor = 1;
+  let svg = null, watch = null, dead = false, size = "", leaveAt = null, leaveFor = 1;
 
+  const now = () => `${parseFloat(getComputedStyle(text).fontSize)} ${text.offsetWidth} ${text.offsetHeight}`;
   const build = () => {
+    size = now();
     s.em = parseFloat(getComputedStyle(text).fontSize) || 16;
     s.w = text.offsetWidth; s.h = text.offsetHeight;
-    size = `${s.em} ${s.w} ${s.h}`;
     s.built++;
     if (!def.svg) return;
     s.mx = (def.side ?? 1.6) * s.em; s.my = 1.2 * s.em;
@@ -489,31 +490,35 @@ export function startFx(text, { fx, power = 1, appear = 0 }) {
     text.style.filter = `url("#${id}")${s.shade ? " drop-shadow(0 .03em .07em rgba(5, 6, 12, .85))" : ""}`;
     old?.remove();
   };
-  const stop = () => { dead = true; def.end?.(s); svg?.remove(); text.querySelector(".ntr-runs")?.remove(); text.style.filter = text.style.textShadow = ""; };
+  const stop = () => { dead = true; watch?.disconnect(); def.end?.(s); svg?.remove(); text.style.filter = text.style.textShadow = ""; };
 
   build();
   if (def.letters) s.units = [...text.querySelectorAll(".g")].map((el) => ({ el }));
   def.begin?.(s);
   if (calm()) { // без движения: застывший лёгкий след эффекта
     s.still = true; s.p = Math.min(power, 0.6); s.appear = 0; s.burst = { at: Infinity, end: 0, k: 0 }; s.t = 4;
-    if (def.svg) def.frame(s);
+    if (def.svg) {
+      def.frame(s);
+      watch = new ResizeObserver(() => { if (size !== now()) { build(); def.frame(s); } });
+      watch.observe(text);
+    }
     return { leave: (ms) => ms, stop };
   }
 
   const t0 = performance.now();
   let last = -1, checked = 0;
-  const tick = (now) => {
+  const tick = (at) => {
     if (dead) return;
     if (!text.isConnected) { stop(); return; }
     requestAnimationFrame(tick);
-    const t = Math.max(0, now - t0) / 1000;
+    const t = Math.max(0, at - t0) / 1000;
     if (t - last < 0.94 / def.fps) return;
     last = s.t = t;
     s.in = appear ? clamp(1 - (t - appear * 0.8) / (appear * 0.2 + 0.35)) : 0;
-    s.out = leaveAt === null ? 0 : clamp((now - leaveAt) / leaveFor);
+    s.out = leaveAt === null ? 0 : clamp((at - leaveAt) / leaveFor);
     if (t - checked > 0.5) { // окно растянули — пересобрать под новый размер
       checked = t;
-      if (size !== `${parseFloat(getComputedStyle(text).fontSize)} ${text.offsetWidth} ${text.offsetHeight}`) build();
+      if (size !== now()) build();
     }
     def.frame(s);
   };

@@ -31,7 +31,7 @@ const num = (v, min, max, def) => (v === null || v === "" || !Number.isFinite(+v
 const color = (v) => (/^#[0-9a-f]{6}$/i.test(v) ? v : "");
 
 /** Пустое значение = «как у вида». */
-export function normalizeStyle(s) {
+function normalizeStyle(s) {
   s = s && typeof s === "object" ? s : {};
   return {
     font: oneOf(s.font, FONTS),

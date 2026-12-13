@@ -1,5 +1,7 @@
 /** 🔥 Cinema · загрузочные экраны (прежде отдельный модуль epic-loading-screens). */
 
+import { mayLeave } from "../../scripts/ask-close.mjs";
+
 // ═══════════════════════════════════════════════════════════════
 //  НАСТРОЙКИ ПО УМОЛЧАНИЮ
 // ═══════════════════════════════════════════════════════════════
@@ -974,14 +976,8 @@ async function openEditor(sectionId) {
   const old = foundry.applications.instances.get("els-section-edit");
   if (old?.sectionId === sectionId) return old.bringToFront();
   if (old) {
-    if (old.dirty) {
-      const ok = await foundry.applications.api.DialogV2.confirm({
-        window: { title: L("EditSection") },
-        content: `<p>${esc(LF("DropDraft", { name: old._sec().name || L("Untitled") }))}</p>`,
-      });
-      if (!ok) return old.bringToFront();
-    }
     await old.close({ animate: false });
+    if (old.rendered) return old.bringToFront(); // решили остаться
   }
   return new ELSSectionEditApp(sectionId).render({ force: true });
 }
@@ -1076,22 +1072,43 @@ class ELSSectionEditApp extends foundry.applications.api.ApplicationV2 {
 
   _replaceHTML(result, content, options) { content.replaceChildren(result); }
 
-  /** Есть ли в форме текст, которого нет в секции. */
-  get dirty() {
-    const sec = this._sec(), v = (id) => this.element?.querySelector(id)?.value ?? "";
-    return !!sec && (v("#els-sec-name") !== (sec.name ?? "") || v("#els-sec-prefix") !== (sec.prefix ?? "")
-      || v("#els-sec-tips") !== (sec.tips ?? []).join("\n"));
-  }
-
-  /** Запомнить поля формы перед перерисовкой. */
-  _keepDraft() {
+  /** Что сейчас в полях формы. */
+  _fields() {
     const root = this.element;
-    if (!root?.querySelector("#els-sec-name")) return;
-    this._draft = {
+    if (!root?.querySelector("#els-sec-name")) return null;
+    return {
       name:   root.querySelector("#els-sec-name").value,
       prefix: root.querySelector("#els-sec-prefix")?.value ?? "",
       tips:   root.querySelector("#els-sec-tips")?.value ?? "",
     };
+  }
+
+  async _onRender(context, options) {
+    await super._onRender(context, options);
+    if (!this._draft) this._opened = this._fields(); // с чем сравнивать: поля как их показали
+  }
+
+  /** Есть ли в форме несохранённый текст. */
+  get dirty() {
+    const now = this._fields();
+    return !!now && !!this._opened && !!this._sec() && Object.keys(now).some(k => now[k] !== this._opened[k]);
+  }
+
+  /** Запомнить поля формы перед перерисовкой. */
+  _keepDraft() { this._draft = this._fields() ?? this._draft; }
+
+  async close(options = {}) {
+    if (this.rendered && !options.saved && this.dirty) {
+      const ok = await mayLeave(this, {
+        title: L("EditSection"),
+        text: LF("AskSave", { name: this._sec().name || L("Untitled") }),
+        hint: L("AskSaveHint"),
+        labels: { save: L("Save"), drop: L("DontSave"), cancel: L("Cancel") },
+        save: () => this._save(),
+      }, options);
+      if (!ok) return this;
+    }
+    return super.close(options);
   }
 
   async _addImages(paths) {
@@ -1183,11 +1200,16 @@ class ELSSectionEditApp extends foundry.applications.api.ApplicationV2 {
     this.close();
   }
 
-  static async _onSave(e, t) {
+  static async _onSave() {
+    if (await this._save()) this.close({ saved: true });
+  }
+
+  /** Записать поля в секцию; false — секции уже нет. */
+  async _save() {
     const root = this.element;
     const sections = getSections();
     const sec = sections.find(s => s.id === this.sectionId);
-    if (!sec) return;
+    if (!sec) return false;
     sec.name   = root.querySelector("#els-sec-name")?.value?.trim()   || L("Untitled");
     sec.prefix = root.querySelector("#els-sec-prefix")?.value?.trim() || "";
     sec.tips   = (root.querySelector("#els-sec-tips")?.value || "")
@@ -1195,7 +1217,7 @@ class ELSSectionEditApp extends foundry.applications.api.ApplicationV2 {
     await saveSections(sections);
     ui.notifications.info(LF("SectionSaved", { name: sec.name }));
     this.parentApp?.render();
-    this.close();
+    return true;
   }
 }
 

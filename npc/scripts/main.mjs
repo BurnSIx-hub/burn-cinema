@@ -11,6 +11,7 @@ import {
   publishedFrom, prunePlayerCards, cardsInFolder, backupBase, randomHex,
 } from "./store.mjs";
 import { showReveal, showInspect } from "./fx.mjs";
+import { mayLeave } from "../../scripts/ask-close.mjs";
 
 const MODULE_ID = "npc-cards";
 const SOCKET_EVENT = "module.burn-cinema"; // единый канал контейнера
@@ -594,6 +595,11 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
     return this._view === "edit" ? this._buildWorkshop() : this._buildDeck();
   }
 
+  async close(options = {}) {
+    if (this.rendered && !(await this._leaveDraft(options))) return this;
+    return super.close(options);
+  }
+
   _onClose(options) {
     super._onClose(options);
     // Игрок: всё, что было в коллекции при закрытии, больше не «новое»
@@ -998,18 +1004,34 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
     this._clean = JSON.stringify(draft);
   }
 
+  /** Есть ли в Мастерской правка, которую не сохранили. */
+  get _dirty() { return !!this._draft && JSON.stringify(this._draft) !== this._clean; }
+
+  /** Спросить о несохранённой правке; true — её сохранили или она не нужна. */
+  async _leaveDraft(options) {
+    if (!this._dirty) return true;
+    const name = this._draft.name.trim();
+    return mayLeave(this, {
+      title: L("Workshop"),
+      text: name ? LF("AskSave", { name }) : L("AskSaveNoName"),
+      hint: L("AskSaveHint"),
+      labels: { save: L("Save"), drop: L("DontSave"), cancel: L("Cancel") },
+      save: async () => {
+        await this._saveDraft();
+        if (!this._dirty) return true;
+        this._view = "edit"; // не сохранилось (например, нет имени) — показать саму карточку
+        this.render();
+        return false;
+      },
+    }, options);
+  }
+
   /** Открыть карточку в Мастерской; о несохранённой прежней — спросить. */
   async _startDraft(draft) {
-    const old = this._draft, dirty = !!old && JSON.stringify(old) !== this._clean;
+    const old = this._draft, dirty = this._dirty;
     // Ту же карточку правим дальше, только если правка была: нетронутый черновик мог устареть
     if (!(dirty && draft.id && old.id === draft.id)) {
-      if (dirty) {
-        const drop = await foundry.applications.api.DialogV2.confirm({
-          window: { title: L("Workshop") },
-          content: "<p>" + LF("ConfirmDropDraft", { name: esc(old.name || L("DefaultName")) }) + "</p>",
-        });
-        if (!drop) return;
-      }
+      if (!(await this._leaveDraft())) return;
       this._openDraft(draft);
     }
     this._view = "edit";
@@ -1032,6 +1054,8 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
     if (!confirmed) return;
     try {
       await changeBase(cards => ({ cards: cards.filter(c => c.id !== id) }));
+      // Иначе при закрытии предложили бы сохранить удалённую. Открытую в Мастерской не трогаем: форма держится за черновик
+      if (this._view !== "edit" && this._draft?.id === id) this._draft = null;
     } catch (err) {
       ui.notifications.error(LF("BaseSaveFailed", { error: err.message }));
     }
@@ -1100,7 +1124,7 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
     // Черновик этой карточки вернул бы её в прежнюю папку; нетронутый остаётся нетронутым
     const d = this._draft;
     if (d?.id === cardId) {
-      const clean = JSON.stringify(d) === this._clean;
+      const clean = !this._dirty;
       d.folder = folderId === "none" ? "" : folderId;
       if (clean) this._clean = JSON.stringify(d);
     }

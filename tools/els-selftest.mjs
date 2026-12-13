@@ -19,7 +19,8 @@ import vm from "node:vm";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const mainPath = process.argv[2] ? resolve(process.argv[2]) : join(root, "els/scripts/main.js");
-const code = readFileSync(mainPath, "utf8");
+// vm.runInContext не знает import; окна редактора здесь не открываются
+const code = readFileSync(mainPath, "utf8").replace(/^import .*$/gm, "");
 const ru = JSON.parse(readFileSync(join(root, "els/lang/ru.json"), "utf8"));
 const en = JSON.parse(readFileSync(join(root, "els/lang/en.json"), "utf8"));
 

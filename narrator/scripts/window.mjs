@@ -17,7 +17,7 @@ const brief = (t, n = 5) => {
   const w = t.trim().split(/\s+/);
   return w.length > n + 1 ? `${w.slice(0, n).join(" ").replace(/[.,;:]$/, "")}…` : t;
 };
-const W_MAIN = 1130, W_SIDE = 290, HEIGHT = 715, MAX_HISTORY = 50;
+const W_MAIN = 1130, W_SIDE = 290, HEIGHT = 715, W_MIN = 700, H_MIN = 400, MAX_HISTORY = 50;
 
 export class NarratorApp extends foundry.applications.api.ApplicationV2 {
   static DEFAULT_OPTIONS = {
@@ -31,6 +31,7 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
     super(options);
     const memo = store.readMemo();
     this.side = memo.side === true;
+    this.sideWidth = 0;                    // сколько ширины окна сейчас занимает панель сценария
     this.tab = memo.tab === "history" ? "history" : "script";
     this.scriptId = memo.script ?? null;
     this.cueId = memo.cue ?? null;         // выбранная надпись сценария; null — быстрая надпись
@@ -128,11 +129,14 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
     this.mapUrl = null;
   }
 
+  /** Панель сценария добавляет окну свою ширину и забирает её же; размер, который выбрал ГМ, остаётся. */
   #resize() {
-    const want = W_MAIN + (this.side ? W_SIDE : 0);
-    const width = Math.min(window.innerWidth - 20, want), height = Math.min(window.innerHeight - 20, HEIGHT);
+    const main = Math.max(W_MIN, this.position.width - this.sideWidth);
+    const width = Math.min(window.innerWidth - 20, main + (this.side ? W_SIDE : 0));
+    const height = Math.min(window.innerHeight - 20, Math.max(H_MIN, this.position.height));
     const at = (v, size, room) => Math.max(10, Math.min(Number.isFinite(v) ? v : (room - size) / 2, room - size - 10));
     this.setPosition({ width, height, left: at(this.position.left, width, window.innerWidth), top: at(this.position.top, height, window.innerHeight) });
+    this.sideWidth = Math.max(0, this.position.width - main); // ядро могло дать меньше, чем просили
   }
 
   /** Снимок карты, как её сейчас видит ГМ: на нём и стоит предпросмотр. */

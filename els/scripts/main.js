@@ -885,12 +885,12 @@ class ELSSectionsApp extends foundry.applications.api.ApplicationV2 {
     sections.push(s);
     await saveSections(sections);
     this.render();
-    openEditor(s.id, this);
+    openEditor(s.id);
   }
 
   static _onEditSection(e, t) {
     e.stopPropagation();
-    openEditor(t.dataset.id, this);
+    openEditor(t.dataset.id);
   }
 
   static async _onMakeDefault(e, t) {
@@ -970,7 +970,7 @@ class ELSSectionsApp extends foundry.applications.api.ApplicationV2 {
 //  РЕДАКТОР СЕКЦИИ
 // ═══════════════════════════════════════════════════════════════
 /** Редактор один. Открыт на другой секции с несохранённым текстом — сначала спросить. */
-async function openEditor(sectionId, parentApp) {
+async function openEditor(sectionId) {
   const old = foundry.applications.instances.get("els-section-edit");
   if (old?.sectionId === sectionId) return old.bringToFront();
   if (old) {
@@ -983,7 +983,7 @@ async function openEditor(sectionId, parentApp) {
     }
     await old.close({ animate: false });
   }
-  return new ELSSectionEditApp(sectionId, parentApp).render({ force: true });
+  return new ELSSectionEditApp(sectionId).render({ force: true });
 }
 
 /** Окно секций тоже одно: второе стёрло бы поиск и отметки первого. */
@@ -992,7 +992,10 @@ function openSections() {
 }
 
 class ELSSectionEditApp extends foundry.applications.api.ApplicationV2 {
-  constructor(sectionId, parentApp) { super(); this.sectionId = sectionId; this.parentApp = parentApp; }
+  constructor(sectionId) { super(); this.sectionId = sectionId; }
+
+  /** Окно секций: его могли закрыть и открыть заново. */
+  get parentApp() { return foundry.applications.instances.get("els-sections-app"); }
 
   static DEFAULT_OPTIONS = {
     id:  "els-section-edit",

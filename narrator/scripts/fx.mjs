@@ -3,7 +3,7 @@
  * другие двигают и перекрывают буквы. Поэтому они ложатся на любой вид, шрифт и появление.
  *
  * У каждого эффекта: fps — как часто меняется картинка, letters — нужны ли отдельные буквы,
- * svg(em) — фильтр (размеры в долях кегля), side и below — сколько кеглей ему нужно сбоку и снизу,
+ * svg(em, lite) — фильтр (размеры в долях кегля, lite — см. heavy), side и below — сколько кеглей ему нужно сбоку и снизу,
  * begin(s) — перед первым кадром, frame(s) — кадр, end(s) — убрать за собой, out(ms) — сколько длится уход,
  * keep — какую долю ухода подложка ещё держится. В кадр приходят:
  *   t — секунды от начала, p — сила (1 — обычная), in — насколько ещё идёт появление (1…0),
@@ -20,6 +20,14 @@ const rnd = (a = 1, b = 0) => b + Math.random() * (a - b);
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+/**
+ * Насколько облегчить фильтр: 0 — полный, 1 — больше миллиона точек, 2 — почти весь экран. Firefox медленно считает блик,
+ * утолщение и размытие поверх сдвига: на большом мониторе выходило 8–27 кадров в секунду. В других браузерах всегда 0.
+ */
+const heavy = (w, h) => {
+  const area = w * h * devicePixelRatio ** 2;
+  return !globalThis.CSS?.supports?.("-moz-appearance", "none") || area < 1e6 ? 0 : area < 1.2e6 ? 1 : 2;
+};
 const set = (node, o) => { for (const k in o) node.setAttribute(k, typeof o[k] === "number" ? +o[k].toFixed(4) : o[k]); };
 
 /** Всплески: то тихо, то сорвалось. Возвращает силу срыва сейчас, 0…1. */
@@ -255,11 +263,12 @@ const FX = {
   /** Плохой приём: строчная рябь, снег, ползущая полоса. */
   static: {
     fps: 24,
-    svg: (em) => `${noise("line", 0.0001, Math.min(0.5, 12 / em))}${map("0 1", ".5 .5", "ml")}${shift("jit", "SourceGraphic", "ml", "a")}
+    svg: (em, lite) => `${noise("line", 0.0001, Math.min(0.5, 12 / em))}${map("0 1", ".5 .5", "ml")}${shift("jit", "SourceGraphic", "ml", "a")}
       ${noise("tear", 0.0001, 5 / em)}${map("0 1", ".5 .5", "mt")}${shift("roll", "SourceGraphic", "mt", "b0")}
       <feFlood data-n="bar" flood-color="#fff" result="bar"/><feComposite in="b0" in2="bar" operator="in" result="b"/><feComposite in="a" in2="bar" operator="out" result="a1"/>${merge("a1", "b")}<feGaussianBlur stdDeviation="0" result="sig"/>
       ${noise("snow", 0.35, 0.9)}${grain("eat", "holes")}<feComposite in="sig" in2="holes" operator="in" result="txt"/>
-      <feMorphology in="SourceAlpha" operator="dilate" radius="${em * 0.12}"/><feGaussianBlur stdDeviation="${em * 0.32}" result="near"/>
+      ${lite ? [[-0.4, 0], [0.4, 0], [-0.18, -0.2], [0.18, 0.2], [0.2, -0.34], [-0.2, 0.34]].map(([x, y], i) => `<feOffset in="SourceAlpha" dx="${em * x}" dy="${em * y}" result="o${i}"/>`).join("") + merge("o0", "o1", "o2", "o3", "o4", "o5").replace("<feMerge>", '<feMerge result="near">')
+    : `<feMorphology in="SourceAlpha" operator="dilate" radius="${em * 0.12}"/><feGaussianBlur stdDeviation="${em * 0.32}" result="near"/>`}
       ${noise("dash", 1.4 / em, 0.8)}${grain("spark", "sp")}<feFlood data-n="ink" flood-color="currentColor" flood-opacity=".6"/><feComposite in2="sp" operator="in"/><feComposite in2="near" operator="in" result="hiss"/>${merge("txt", "hiss")}`,
     frame(s) {
       const e = bursts(s, [1.6, 4], [0.15, 0.5]), { n, em, p } = s;
@@ -328,13 +337,13 @@ const FX = {
   /** Сквозь толщу воды. */
   water: {
     fps: 60,
-    svg: (em) => `${noise("wave", 0.3 / em, 1.1 / em, 2)}<feOffset data-n="flow" result="f"/>${map("0 1", ".18 .82", "m")}${shift("bend", "SourceGraphic", "m", "d")}
-      <feGaussianBlur data-n="soft" in="d" stdDeviation="0" result="s"/>${tint("d", [0.55, 0.86, 1], "g0", 0.5)}<feOffset data-n="glint" result="g"/>${merge("g", "s")}`,
+    svg: (em, lite) => `${noise("wave", 0.3 / em, 1.1 / em, 2)}<feOffset data-n="flow" result="f"/>${map("0 1", ".18 .82", "m")}${shift("bend", "SourceGraphic", "m", "d")}
+      ${lite ? "" : `<feGaussianBlur data-n="soft" in="d" stdDeviation="0" result="s"/>`}${tint("d", [0.55, 0.86, 1], "g0", 0.5)}<feOffset data-n="glint" result="g"/>${merge("g", lite ? "d" : "s")}`,
     frame(s) {
       const { n, em, t, p } = s, e = Math.max(s.in, s.out);
       set(n.flow, { dx: Math.sin(t * 0.31) * 2.2 * em, dy: Math.sin(t * 0.43 + 1) * 1.5 * em });
       set(n.bend, { scale: (0.27 + 0.05 * Math.sin(t * 1.3) + e * 0.6) * p * em });
-      set(n.soft, { stdDeviation: (0.006 + 0.008 * (1 + Math.sin(t * 0.9)) + e * 0.05) * p * em });
+      if (n.soft) set(n.soft, { stdDeviation: (0.006 + 0.008 * (1 + Math.sin(t * 0.9)) + e * 0.05) * p * em });
       set(n.glint, { dx: Math.sin(t * 0.8) * 0.035 * p * em, dy: -0.03 * p * em });
     },
   },
@@ -422,14 +431,15 @@ const FX = {
   /** С букв течёт: тяжёлая капля набухает под буквой и тянет за собой струйку. Вся надпись мокрая и блестит. */
   drip: {
     fps: 60, below: 3,
-    svg: (em, fine = clamp(em / 80, 0.4)) => `<feGaussianBlur in="SourceAlpha" stdDeviation="${em * 0.016}"/><feComponentTransfer result="goo"><feFuncA type="linear" slope="6" intercept="-2.6"/></feComponentTransfer>
+    svg: (em, lite, fine = clamp(em / 80, 0.4)) => `<feGaussianBlur in="SourceAlpha" stdDeviation="${em * 0.016}"/><feComponentTransfer result="goo"><feFuncA type="linear" slope="6" intercept="-2.6"/></feComponentTransfer>
       <feMerge result="S"><feMergeNode in="goo"/><feMergeNode in="SourceAlpha"/></feMerge>
       <feFlood flood-color="currentColor"/><feComposite in2="S" operator="in" result="ink"/>
-      ${noise("pool", 1.5 / em, 0.8 / em, 2)}<feColorMatrix values="0 0 0 0 .04  0 0 0 0 0  0 0 0 0 .02  ${1.7 * fine} 0 0 0 ${-0.62 * fine}"/><feComposite in2="S" operator="in" result="dark"/>
+      ${lite > 1 ? "" : `${noise("pool", 1.5 / em, 0.8 / em, 2)}<feColorMatrix values="0 0 0 0 .04  0 0 0 0 0  0 0 0 0 .02  ${1.7 * fine} 0 0 0 ${-0.62 * fine}"/><feComposite in2="S" operator="in" result="dark"/>`}
       <feOffset in="S" dx="${em * -0.014}" dy="${em * -0.03}"/><feGaussianBlur stdDeviation="${em * 0.022}" result="up"/><feFlood flood-color="#140004" flood-opacity="${0.35 + 0.43 * fine}"/><feComposite in2="S" operator="in"/><feComposite in2="up" operator="out" result="rim"/>
-      <feGaussianBlur in="S" stdDeviation="${em * 0.024}" result="hill"/><feTurbulence type="fractalNoise" baseFrequency="${5 / em} ${3 / em}" numOctaves="1" seed="4"/><feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 1 0 0 0"/><feComposite in="hill" operator="arithmetic" k1=".7" k2=".62" result="wet"/>
-      <feSpecularLighting in="wet" surfaceScale="${em * 0.075}" specularConstant="1.15" specularExponent="38" lighting-color="#fff2ee" result="sp"><feDistantLight azimuth="238" elevation="42"/></feSpecularLighting><feComposite in="sp" in2="S" operator="in" result="gloss"/>
-      ${merge("ink", "SourceGraphic", "dark", "rim", "gloss")}`,
+      ${lite ? `<feGaussianBlur in="S" stdDeviation="${em * 0.024}" result="hill"/><feOffset in="hill" dx="${em * 0.011}" dy="${em * 0.017}" result="lo"/><feOffset in="hill" dx="${em * -0.011}" dy="${em * -0.017}"/><feComposite in2="lo" operator="arithmetic" k2="1.5" k3="-1.5" k4=".3"/><feComponentTransfer result="lit"><feFuncA type="table" tableValues="0 0 0 .04 .22 .64 1 1 .8 .43 .2"/></feComponentTransfer><feFlood flood-color="#fff2ee"/><feComposite in2="lit" operator="in"/><feComposite in2="S" operator="in" result="gloss"/>`
+    : `<feGaussianBlur in="S" stdDeviation="${em * 0.024}" result="hill"/><feTurbulence type="fractalNoise" baseFrequency="${5 / em} ${3 / em}" numOctaves="1" seed="4"/><feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 1 0 0 0"/><feComposite in="hill" operator="arithmetic" k1=".7" k2=".62" result="wet"/>
+      <feSpecularLighting in="wet" surfaceScale="${em * 0.075}" specularConstant="1.15" specularExponent="38" lighting-color="#fff2ee" result="sp"><feDistantLight azimuth="238" elevation="42"/></feSpecularLighting><feComposite in="sp" in2="S" operator="in" result="gloss"/>`}
+      ${merge("ink", "SourceGraphic", ...(lite > 1 ? [] : ["dark"]), "rim", "gloss")}`,
     frame(s) {
       if (s.built !== s.runs?.built) s.runs = bleed(s);
       for (const r of s.runs) flow(s, r);
@@ -483,8 +493,9 @@ export function startFx(text, { fx, power = 1, appear = 0 }) {
     svg = document.createElement("div");
     svg.className = "ntr-fx-def";
     svg.style.color = css.color;
+    const fw = s.w + 2 * s.mx, fh = s.h + (def.below ?? 1.2) * s.em + s.my;
     svg.innerHTML = `<svg width="0" height="0"><filter id="${id}" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB"
-      x="${-s.mx}" y="${-s.my}" width="${s.w + 2 * s.mx}" height="${s.h + (def.below ?? 1.2) * s.em + s.my}">${def.svg(s.em)}</filter></svg>`;
+      x="${-s.mx}" y="${-s.my}" width="${fw}" height="${fh}">${def.svg(s.em, heavy(fw, fh))}</filter></svg>`;
     s.n = Object.fromEntries([...svg.querySelectorAll("[data-n]")].map((x) => [x.dataset.n, x]));
     text.after(svg);
     text.style.filter = `url("#${id}")${s.shade ? " drop-shadow(0 .03em .07em rgba(5, 6, 12, .85))" : ""}`;

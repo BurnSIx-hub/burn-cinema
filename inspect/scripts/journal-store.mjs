@@ -92,7 +92,7 @@ export function sketchOf(behavior, levelId = null) {
   const layers = [];
 
   const level = scene.levels?.get(levelId) ?? scene.initialLevel ?? null;
-  const bg = level?.background?.src ?? scene.background?.src;
+  const bg = level?.background?.src ?? scene.firstLevel?.background?.src;
   if (bg) layers.push({ src: bg, ...at(d.sceneX, d.sceneY, d.sceneWidth, d.sceneHeight) });
 
   const top = level?.elevation?.top ?? Infinity;

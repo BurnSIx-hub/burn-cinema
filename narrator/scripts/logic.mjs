@@ -116,6 +116,14 @@ export function moveCue(cues, id, before) {
   return rest;
 }
 
+/** Начало имени файла ГМа: мир, дальше 128 бит случайности. */
+export const filePrefix = (worldId) => `narrator-${worldId}-`;
+/** Файл именно этого мира: мир «para» не берёт файл мира «para-test». */
+export function isWorldFile(name, worldId) {
+  const p = filePrefix(worldId);
+  return name.startsWith(p) && /^[0-9a-f]{32}\.json$/.test(name.slice(p.length));
+}
+
 /** Файл ГМа: сценарии и свои виды. */
 export function normalizeStore(d) {
   d = d && typeof d === "object" ? d : {};

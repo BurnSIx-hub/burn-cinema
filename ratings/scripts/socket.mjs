@@ -4,7 +4,7 @@
  * Message flow:
  *   GM  → all : { t:"openVote",  chapterId }   players auto-open the vote dialog
  *   GM  → all : { t:"closeVote", chapterId }   everyone closes the open dialog
- *   player→GM : { t:"vote", chapterId, scores }  GM stores it
+ *   player→GM : { t:"vote", chapterId, scores }  GM stores it, other players never get it
  *
  * Окно «Оценки глав» обновляется само: запись настройки приходит всем (main.mjs).
  */
@@ -66,6 +66,8 @@ export function endVote(chapterId) {
 /** Submit a vote. Голос ГМа, который сам их и пишет, идёт мимо сокета. → записан или отправлен */
 export async function sendVote(chapterId, scores) {
   if (game.users.activeGM?.isSelf) return storeVote(chapterId, game.user.id, scores);
-  broadcast({ t: "vote", chapterId, scores });
+  const gm = game.users.activeGM;
+  if (!gm) return false;
+  game.socket.emit(CHANNEL, { t: "vote", chapterId, scores }, { recipients: [gm.id] });
   return true;
 }

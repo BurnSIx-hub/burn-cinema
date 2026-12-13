@@ -1000,10 +1000,10 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
 
   /** Открыть карточку в Мастерской; о несохранённой прежней — спросить. */
   async _startDraft(draft) {
-    const old = this._draft;
-    if (old && draft.id && old.id === draft.id) { /* та же карточка — продолжить правку */ }
-    else {
-      if (old && JSON.stringify(old) !== this._clean) {
+    const old = this._draft, dirty = !!old && JSON.stringify(old) !== this._clean;
+    // Ту же карточку правим дальше, только если правка была: нетронутый черновик мог устареть
+    if (!(dirty && draft.id && old.id === draft.id)) {
+      if (dirty) {
         const drop = await foundry.applications.api.DialogV2.confirm({
           window: { title: L("Workshop") },
           content: "<p>" + LF("ConfirmDropDraft", { name: esc(old.name || L("DefaultName")) }) + "</p>",
@@ -1097,6 +1097,13 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
         if (folderId === "none") delete c.folder; else c.folder = folderId;
       });
     } catch (err) { return ui.notifications.error(LF("BaseSaveFailed", { error: err.message })); }
+    // Черновик этой карточки вернул бы её в прежнюю папку; нетронутый остаётся нетронутым
+    const d = this._draft;
+    if (d?.id === cardId) {
+      const clean = JSON.stringify(d) === this._clean;
+      d.folder = folderId === "none" ? "" : folderId;
+      if (clean) this._clean = JSON.stringify(d);
+    }
     scheduleRerender();
   }
 

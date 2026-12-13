@@ -22,6 +22,7 @@ import { registerLook, askLook, openLooks } from "./chooser.mjs";
 import { CONTEST } from "./scatter-logic.mjs";
 import { claim, answer, needsContest, contestOf, claimFaces, dropUser, dropBody, showAsk, closeAsk, closeAllAsks } from "./contest.mjs";
 import { claimSkillRoll } from "../../scripts/roll-check.mjs";
+import { claimTab, isMainTab } from "../../scripts/one-tab.mjs";
 
 const SOCKET = `module.${MODULE_ID}`;
 const L = (k) => game.i18n.localize(`BURNLOOT.${k}`);
@@ -35,6 +36,9 @@ export const skillLabel = (k) => {
 };
 
 /* ═══════════════════════════════ Тела ═══════════════════════════════════ */
+
+/** Добычу ведёт один ГМ и одна его вкладка. */
+const isKeeper = () => game.users.activeGM?.id === game.user.id && isMainTab();
 
 const lootFlag = (td) => td?.flags?.[MODULE_ID]?.[FLAG] ?? null;
 
@@ -547,7 +551,7 @@ function onSocket(msg, senderId) {
   if (!game.ready) return; // пришедшее во время загрузки ядро повторит
   if (!msg?.type?.startsWith?.("loot.")) return;
   if (GM_HANDLERS[msg.type]) {
-    if (game.users.activeGM?.id !== game.user.id) return;
+    if (!isKeeper()) return;
     return void GM_HANDLERS[msg.type](msg, senderId).catch((e) => {
       console.error(`${MODULE_ID} | добыча`, e);
       ui.notifications.error(LF("GmError", { error: e.message }));
@@ -615,7 +619,10 @@ Hooks.once("init", () => {
 });
 
 // До ready: иначе пакеты, пришедшие во время загрузки, пропали бы.
-Hooks.once("setup", () => game.socket.on(SOCKET, onSocket));
+Hooks.once("setup", () => {
+  claimTab();
+  game.socket.on(SOCKET, onSocket);
+});
 
 Hooks.once("ready", () => {
   // У ГМа карточка открывает окно тел, у игрока — выбор вида своего окна.
@@ -652,7 +659,7 @@ for (const h of ["updateToken", "deleteToken"]) Hooks.on(h, (td) => {
  * Одна запись файла на все копии сразу.
  */
 async function rekey(scene, tds) {
-  if (game.users.activeGM?.id !== game.user.id) return;
+  if (!isKeeper() || scene.pack) return; // сцена в компендии хранит ключ своей записи
   const ids = new Set(tds.map((t) => t.id));
   const taken = new Set();
   for (const s of game.scenes) for (const t of s.tokens) {
@@ -686,7 +693,7 @@ Hooks.on("pasteToken", (objects, data, { cut: moved } = {}) => {
 });
 Hooks.on("createToken", (td) => {
   if (!td.flags?.[MODULE_ID]?.lootMoved) return void rekey(td.parent, [td]);
-  if (game.users.activeGM?.id === game.user.id) td.update({ [`flags.${MODULE_ID}.lootMoved`]: foundry.data.operators.ForcedDeletion.create() }, { ...QUIET });
+  if (isKeeper()) td.update({ [`flags.${MODULE_ID}.lootMoved`]: foundry.data.operators.ForcedDeletion.create() }, { ...QUIET });
 });
 // Копия сцены приходит одним документом, createToken для её токенов не зовётся.
 Hooks.on("createScene", (scene) => void rekey(scene, scene.tokens.contents));

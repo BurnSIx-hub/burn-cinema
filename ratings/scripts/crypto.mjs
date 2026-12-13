@@ -6,8 +6,8 @@
  * setting on the GM's machine only (localStorage, never sent over the wire), so a
  * player reading the world setting from the console sees ciphertext.
  *
- * Caveat: this protects data *at rest*. The player→GM vote still travels the
- * socket in the clear; closing that would require asymmetric (public-key) crypto.
+ * This protects data *at rest*. The player→GM vote itself goes only to the GM who
+ * stores it (socket recipients), so other players never receive it.
  */
 
 export const MODULE_ID = "session-ratings";

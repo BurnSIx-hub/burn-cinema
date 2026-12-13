@@ -122,7 +122,7 @@ export function cropMap(behavior, w, h, { cy = h / 2, room = h, cells = 2 } = {}
   const px = (v) => `${Math.round(v * k * 10) / 10}px`;
   const layers = [];
 
-  const bg = canvas.level?.background?.src ?? canvas.scene.background?.src;
+  const bg = canvas.level?.background?.src ?? canvas.scene.firstLevel?.background?.src;
   if (still(bg)) {
     layers.push(`<div style="background:${esc(cssUrl(bg))} ${px(d.sceneX - x0)} ${px(d.sceneY - y0)} / ${px(d.sceneWidth)} ${px(d.sceneHeight)} no-repeat"></div>`);
   }

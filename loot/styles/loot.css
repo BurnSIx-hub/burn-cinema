@@ -398,7 +398,8 @@
   background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.35) 0 1px, transparent 1px 44px), repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.35) 0 1px, transparent 1px 44px), linear-gradient(135deg, #6b6f60, #4c5148);
 }
 .burn-loot-panel.bll-demo { position: relative; isolation: isolate; flex: none; zoom: 0.58; transition: none; max-width: none; max-height: none; }
-.burn-loot-panel.bll-demo.look-hide { zoom: 0.5; }
+/* Firefox режет border-image не по размеру, если на элементе есть zoom: в образце кожа лежит фоном. */
+.burn-loot-panel.bll-demo.look-hide { zoom: 0.5; border-image: none; background: url("../assets/hide.webp") center / 100% 100% no-repeat; }
 .bll-demo .blp-close { display: none; }
 .bll-name { font-size: 23px; color: #ecdcbb; }
 .burn-loot-looks .bll-card > .blp-btn { min-width: 160px; text-align: center; }

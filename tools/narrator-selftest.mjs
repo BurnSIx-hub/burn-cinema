@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "narrator");
 
 export async function runNarratorTests(check) {
-  const { LOOKS, ANIM_IN, ANIM_OUT, ALIGN, EFFECTS, SIGNS, TONES, afterCue, hasText, migrateHistory, moveCue, normalizeCue, normalizeStore, pickCue, timing } =
+  const { LOOKS, ANIM_IN, ANIM_OUT, ALIGN, EFFECTS, SIGNS, TONES, afterCue, filePrefix, hasText, isWorldFile, migrateHistory, moveCue, normalizeCue, normalizeStore, pickCue, timing } =
     await import(pathToFileURL(join(root, "scripts/logic.mjs")).href);
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -63,6 +63,9 @@ export async function runNarratorTests(check) {
   check("нарратор: перестановка", ids(moveCue(cues, "d", "a")) === "dabc" && ids(moveCue(cues, "a", "c")) === "bacd" && ids(moveCue(cues, "a")) === "bcda" && ids(moveCue(cues, "b", "b")) === "abcd" && ids(moveCue(cues, "x", "a")) === "abcd");
   const store = normalizeStore({ scripts: [{ id: "s", name: "Вечер", cues: [{ id: "1", text: "а", shown: true }, null, { text: "без id" }] }, 5], looks: [{ id: "l", name: "Мой", look: "letter", pos: { x: 5, y: 5 }, style: { size: 80 } }] });
   check("нарратор: файл приводится и не теряет своё", store.scripts.length === 1 && store.scripts[0].cues.length === 1 && store.scripts[0].cues[0].shown && store.looks[0].style.size === 80 && store.looks[0].pos.x === 5 && same(store, normalizeStore(store)));
+  const hex = "0123456789abcdef".repeat(2);
+  check("нарратор: файл только своего мира", isWorldFile(`${filePrefix("para")}${hex}.json`, "para") && !isWorldFile(`${filePrefix("para-test")}${hex}.json`, "para")
+    && !isWorldFile(`${filePrefix("para")}${hex}.json`, "para-test") && !isWorldFile(`${filePrefix("para")}${hex}.json.bak`, "para"));
   check("нарратор: пустой файл", same(normalizeStore("ой"), { version: 1, scripts: [], looks: [] }));
 
   // История прежнего нарратора

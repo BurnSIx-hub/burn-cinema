@@ -5,7 +5,7 @@
  * каждому игроку целиком (разбор — в inspect/scripts/store.mjs), а в сценарии — будущее игры.
  */
 
-import { normalizeStore } from "./logic.mjs";
+import { filePrefix, isWorldFile, normalizeStore } from "./logic.mjs";
 
 const DIR = "burn-narrator-secret";
 const CHANNEL = "module.burn-cinema";
@@ -23,9 +23,9 @@ async function readFile() {
   let files;
   try { ({ files } = await FP().browse("data", DIR, { extensions: [".json"] })); } catch {
     try { await FP().createDirectory("data", DIR, {}); } catch (e) { if (!/exist/i.test(String(e?.message ?? e))) throw e; }
-    files = [];
+    ({ files } = await FP().browse("data", DIR, { extensions: [".json"] })); // папка могла и быть: пустой список стёр бы сценарии
   }
-  const mine = files.filter((p) => decodeURIComponent(p.split("/").pop()).startsWith(`narrator-${game.world.id}-`)).sort()[0];
+  const mine = files.filter((p) => isWorldFile(decodeURIComponent(p.split("/").pop()), game.world.id)).sort()[0];
   if (!mine) return normalizeStore(null);
   file = decodeURIComponent(mine.split("/").pop());
   const r = await fetch(`${foundry.utils.getRoute(mine)}?t=${Date.now()}`, { cache: "no-store" });
@@ -34,7 +34,7 @@ async function readFile() {
 }
 
 async function writeFile(d) {
-  file ??= `narrator-${game.world.id}-${[...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("")}.json`;
+  file ??= `${filePrefix(game.world.id)}${[...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("")}.json`;
   const res = await FP().upload("data", DIR, new File([JSON.stringify(d, null, 1)], file, { type: "application/json" }), {}, { notify: false });
   if (!res?.path) throw new Error("файл сценариев не записан");
 }

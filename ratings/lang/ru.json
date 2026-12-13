@@ -35,7 +35,7 @@
   "session-ratings.Form.Close": "Закрыть",
 
   "session-ratings.Confirm.DeleteTitle": "Удалить главу",
-  "session-ratings.Confirm.DeleteBody": "Удалить главу «{title}» вместе со всеми оценками? Это необратимо.",
+  "session-ratings.Confirm.DeleteBody": "Удалить главу «{title}» вместе со всеми оценками? Отменить это будет нельзя.",
 
   "session-ratings.Voters.Title": "Оценки: {title}",
   "session-ratings.Voters.Player": "Игрок",
@@ -50,23 +50,23 @@
   "session-ratings.Vote.Incomplete": "Поставьте оценку по каждому критерию.",
   "session-ratings.Vote.Thanks": "Спасибо за оценку!",
 
-  "session-ratings.Notify.GotVote": "{user} оценил(а) главу на {score}",
+  "session-ratings.Notify.GotVote": "{user}: оценка главы {score}",
   "session-ratings.Notify.VotingOpen": "Голосование открыто — игроки получили окно оценки.",
   "session-ratings.Notify.KeyMismatch": "Голос не записан: в этом браузере нет ключа, которым зашифрованы прежние голоса главы. Импортируйте ключ через «Ключ шифрования» и попросите игрока проголосовать ещё раз.",
   "session-ratings.Notify.NoCrypto": "Голос не записан: браузер шифрует оценки только по https или на localhost. Откройте Foundry по такому адресу.",
-  "session-ratings.Notify.VoteNoGM": "В игре нет ГМа — оценку сейчас не записать. Отправьте её, когда он вернётся.",
+  "session-ratings.Notify.VoteNoGM": "Мастера нет в игре, поэтому оценку не записать. Отправьте её, когда он вернётся.",
   "session-ratings.Notify.VoteClosed": "Голосование за эту главу уже закрыто.",
 
   "session-ratings.Card.Header": "Итоги главы #{n}",
   "session-ratings.Card.Votes": "Проголосовало: {n}",
 
   "session-ratings.Key.Title": "Ключ шифрования",
-  "session-ratings.Key.Note": "Оценки игроков хранятся в мире в зашифрованном виде. Расшифровать их может только этот ключ — он лежит только в вашем браузере и по сети не передаётся. Скопируйте и сохраните его в надёжном месте.",
+  "session-ratings.Key.Note": "Оценки игроков хранятся в мире в зашифрованном виде. Прочитать их можно только этим ключом: он лежит в вашем браузере и по сети не передаётся. Скопируйте его и сохраните в надёжном месте.",
   "session-ratings.Key.Current": "Текущий ключ (скопируйте для бэкапа)",
   "session-ratings.Key.NoneYet": "Ключ появится после создания первой главы или первого голоса.",
   "session-ratings.Key.Import": "Импортировать ключ",
   "session-ratings.Key.ImportHint": "вставьте сюда ключ с другой машины",
-  "session-ratings.Key.Warn": "Если потерять ключ — детальную раскладку по игрокам восстановить нельзя (средние баллы в мире сохранятся). Импорт заменит текущий ключ.",
+  "session-ratings.Key.Warn": "Без ключа нельзя восстановить, кто как голосовал (средние баллы останутся). Импорт заменит текущий ключ.",
   "session-ratings.Key.DoImport": "Импортировать",
   "session-ratings.Key.Imported": "Ключ импортирован.",
   "session-ratings.Key.Bad": "Это не ключ шифрования — прежний ключ остался на месте.",

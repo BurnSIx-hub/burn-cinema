@@ -44,28 +44,28 @@ const CARDS = [
   },
   {
     id: "madness",
-    title: "Восприятие безумия",
+    titleKey: "burncinema.Madness.Title",
     icon: "fa-solid fa-brain",
     gmOnly: true,
     run: () => game.burnCinema?.openMadness?.()
   },
   {
     id: "inspect",
-    title: "Осмотр предметов",
+    titleKey: "BURNINSPECT.TileName",
     icon: "fa-solid fa-magnifying-glass",
     gmOnly: true,
     run: () => game.burnCinema?.openInspect?.()
   },
   {
     id: "journal",
-    title: "Дневник находок",
+    titleKey: "BURNINSPECT.Journal.Name",
     icon: "fa-solid fa-book-open",
     run: () => game.burnCinema?.openJournal?.()
   },
   {
     id: "loot",
-    title: "Добыча",
-    playerTitle: "Вид окна добычи",
+    titleKey: "BURNLOOT.TileName",
+    playerTitleKey: "BURNLOOT.Settings.Looks.Name",
     icon: "fa-solid fa-sack",
     run: () => game.burnCinema?.openLoot?.()
   }
@@ -110,7 +110,8 @@ Hooks.once("ready", () => {
   CARDS.forEach((c, i) => {
     Hooks.callAll("hubRegisterTile", {
       moduleId: `cinema-${c.id}`,
-      title: (!game.user.isGM && c.playerTitle) || c.title,
+      title: (!game.user.isGM && c.playerTitleKey) ? game.i18n.localize(c.playerTitleKey)
+        : c.titleKey ? game.i18n.localize(c.titleKey) : c.title,
       icon: c.icon,
       order: 30 + i,
       gmOnly: c.gmOnly,

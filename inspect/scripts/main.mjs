@@ -675,7 +675,7 @@ async function answerRequest(res) {
     if (res.reveal) lines.push(`<div>${L("DoorRevealed")}</div>`);
     await ChatMessage.create({
       whisper: game.users.filter((u) => u.isGM).map((u) => u.id),
-      speaker: { alias: "🔥 Осмотр" },
+      speaker: { alias: L("BehaviorName") },
       content: `<div class="burn-inspect-chat gm">${lines.join("")}</div>`
     });
   }

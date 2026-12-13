@@ -1,5 +1,6 @@
 {
   "BURNLOOT": {
+    "TileName": "Loot",
     "NoGM": "A body can only be searched while a GM is online.",
     "NeedToken": "You need your character on the scene.",
     "TooFar": "Too far away. Stand next to the body.",
@@ -189,7 +190,7 @@
     "Finds": "Finds: {n}",
     "GroupBox": "Group loot",
     "LooksHead": "Pick your loot window",
-    "LooksNote": "Only you see your choice. Change it any time: 🔥 Burn, “Вид окна добычи”.",
+    "LooksNote": "Only you see your choice. Change it any time: 🔥 Burn, “Loot window look”.",
     "LookPick": "Pick",
     "LookNow": "Picked",
     "Look": {

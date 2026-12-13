@@ -149,6 +149,7 @@
 .bm-panel .bm-fine { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; padding: 8px; border-radius: 6px; background: rgba(0,0,0,0.2); }
 .bm-panel .bm-fine > label,
 .bm-panel .bm-fine .bm-pair { display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; min-width: 0; }
+.bm-panel .bm-fine .bm-wide { grid-column: 1 / -1; }
 .bm-panel .bm-fine .bm-pair label { display: inline-flex; align-items: center; gap: 4px; }
 .bm-panel .bm-fine input[type="range"],
 .bm-panel .bm-fine select { flex: 1 1 auto; min-width: 0; width: auto; }

@@ -12,6 +12,7 @@ import {
 import { getKeyString, setKeyString } from "./crypto.mjs";
 import { callVote, endVote } from "./socket.mjs";
 import { VoteApp } from "./vote-app.mjs";
+import { askSure } from "../../scripts/ask-sure.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 const { DialogV2 } = foundry.applications.api;
@@ -109,10 +110,7 @@ export class ManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const id = target.closest("[data-chapter-id]")?.dataset.chapterId;
     const ch = getChapter(id);
     if (!ch) return;
-    const ok = await DialogV2.confirm({
-      window: { title: i18n("Confirm.DeleteTitle") },
-      content: `<p>${i18n("Confirm.DeleteBody", { title: esc(ch.title) })}</p>`
-    });
+    const ok = await askSure({ title: i18n("Confirm.DeleteTitle"), content: i18n("Confirm.DeleteBody", { title: esc(ch.title) }) });
     if (!ok) return;
     await deleteChapter(id);
     endVote(id);

@@ -1,6 +1,7 @@
 /** 🔥 Cinema · загрузочные экраны (прежде отдельный модуль epic-loading-screens). */
 
 import { mayLeave } from "../../scripts/ask-close.mjs";
+import { askSure } from "../../scripts/ask-sure.mjs";
 
 // ═══════════════════════════════════════════════════════════════
 //  НАСТРОЙКИ ПО УМОЛЧАНИЮ
@@ -1186,10 +1187,7 @@ class ELSSectionEditApp extends foundry.applications.api.ApplicationV2 {
   static async _onDeleteSection() {
     const sec = this._sec();
     if (!sec) return this.close();
-    const ok = await foundry.applications.api.DialogV2.confirm({
-      window: { title: L("DeleteSection") },
-      content: `<p>${esc(LF("DeleteConfirm", { name: sec.name || L("Untitled") }))}</p>`,
-    });
+    const ok = await askSure({ title: L("DeleteSection"), content: esc(LF("DeleteConfirm", { name: sec.name || L("Untitled") })) });
     if (!ok) return;
     const b = { ...getBindings() };
     for (const k of Object.keys(b)) if (b[k] === sec.id) delete b[k];

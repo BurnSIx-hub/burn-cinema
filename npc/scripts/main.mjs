@@ -12,6 +12,7 @@ import {
 } from "./store.mjs";
 import { showReveal, showInspect } from "./fx.mjs";
 import { mayLeave } from "../../scripts/ask-close.mjs";
+import { askSure } from "../../scripts/ask-sure.mjs";
 
 const MODULE_ID = "npc-cards";
 const SOCKET_EVENT = "module.burn-cinema"; // единый канал контейнера
@@ -1047,10 +1048,7 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
   async _deleteCard(id) {
     const card = getAllCards().find(c => c.id === id);
     if (!card) return;
-    const confirmed = await foundry.applications.api.DialogV2.confirm({
-      window: { title: L("DeleteCard") },
-      content: "<p>" + LF("ConfirmDelete", { name: esc(card.name) }) + "</p>",
-    });
+    const confirmed = await askSure({ title: L("DeleteCard"), content: LF("ConfirmDelete", { name: esc(card.name) }) });
     if (!confirmed) return;
     try {
       await changeBase(cards => ({ cards: cards.filter(c => c.id !== id) }));
@@ -1162,10 +1160,7 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
   async _deleteFolder(id) {
     const folder = baseFolders().find(f => f.id === id);
     if (!folder) return;
-    const confirmed = await foundry.applications.api.DialogV2.confirm({
-      window: { title: L("FolderDelete") },
-      content: "<p>" + LF("FolderDeleteConfirm", { name: esc(folder.name) }) + "</p>",
-    });
+    const confirmed = await askSure({ title: L("FolderDelete"), content: LF("FolderDeleteConfirm", { name: esc(folder.name) }) });
     if (!confirmed) return;
     try {
       await changeFolders((cards, folders) => {
@@ -1345,10 +1340,7 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
   }
 
   async _deleteTemplate(id) {
-    const confirmed = await foundry.applications.api.DialogV2.confirm({
-      window: { title: L("DeleteTemplate") },
-      content: "<p>" + L("ConfirmDeleteTemplate") + "</p>",
-    });
+    const confirmed = await askSure({ title: L("DeleteTemplate"), content: L("ConfirmDeleteTemplate") });
     if (!confirmed) return;
     await saveCustomTemplates(getCustomTemplates().filter(t => t.id !== id));
     if (this._draft?.template === id) this._draft.template = "arcane";

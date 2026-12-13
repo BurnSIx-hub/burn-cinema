@@ -7,6 +7,7 @@ import { dressFx, startFx } from "./fx.mjs";
 import { signIcon, skyColors } from "./sky.mjs";
 import * as store from "./store.mjs";
 import { clearScreens, liveCue, sendCue, sendScriptCue } from "./live.mjs";
+import { askSure } from "../../scripts/ask-sure.mjs";
 
 const L = (k) => game.i18n.localize(`NARRATOR.${k}`);
 const LF = (k, d) => game.i18n.format(`NARRATOR.${k}`, d);
@@ -649,6 +650,6 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
   }
 
   #confirm(text) {
-    return foundry.applications.api.DialogV2.confirm({ window: { title: L("Title") }, content: `<p>${esc(text)}</p>`, rejectClose: false });
+    return askSure({ title: L("Title"), action: L("Delete"), content: esc(text) });
   }
 }

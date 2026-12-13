@@ -16,6 +16,7 @@ import { wallsOf, nowOf, wallShapes, isSecretDoor } from "./targets.mjs";
 import { plaqueHtml, viewData, checkLabel } from "./plaque.mjs";
 import { startPick, stopPick } from "./pick.mjs";
 import { MARK, MAKE, zonesOnScene, zoneFor, nameOf, behaviorData, cropMap } from "./zones.mjs";
+import { askSure } from "../../scripts/ask-sure.mjs";
 
 const { ApplicationV2, DialogV2 } = foundry.applications.api;
 const L = (k) => game.i18n.localize(`BURNINSPECT.${k}`);
@@ -553,9 +554,9 @@ class InspectWindow extends ApplicationV2 {
 
   async #delete(b) {
     const only = b.parent.behaviors.size === 1;
-    const ok = await DialogV2.confirm({
-      window: { title: L("Delete") },
-      content: `<p>${only ? LF("DeleteZoneConfirm", { name: esc(nameOf(b)) }) : L("DeleteBehaviorConfirm")}</p>`
+    const ok = await askSure({
+      title: L("Delete"),
+      content: only ? LF("DeleteZoneConfirm", { name: esc(nameOf(b)) }) : L("DeleteBehaviorConfirm")
     });
     if (ok) await (only ? b.parent : b).delete();
   }
@@ -572,7 +573,7 @@ async function toRegions() {
 }
 
 async function resetAll() {
-  const ok = await DialogV2.confirm({ window: { title: L("ResetAll") }, content: `<p>${L("ResetAllConfirm")}</p>` });
+  const ok = await askSure({ title: L("ResetAll"), action: L("Forget"), icon: "fa-solid fa-rotate-left", content: L("ResetAllConfirm") });
   if (ok) await game.burnCinema.inspect.resetInspectMemory();
 }
 

@@ -27,6 +27,7 @@ import {
 } from "./state.js";
 import { dispatch } from "./net.js";
 import { currentLazyMusicTrack, parseTrackInput } from "./music.js";
+import { askSure } from "../../scripts/ask-sure.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -603,10 +604,7 @@ export class MadnessPanel extends HandlebarsApplicationMixin(ApplicationV2) {
   static async #onDeleteVision(_ev, el) {
     const v = getVision(MadnessPanel.#visionId(el));
     if (!v) return;
-    const ok = await foundry.applications.api.DialogV2.confirm({
-      window: { title: L("DeleteTitle") },
-      content: `<p>${F("DeleteConfirm", { name: esc(v.name || this.#autoName(v)) })}</p>`
-    });
+    const ok = await askSure({ title: L("DeleteTitle"), content: F("DeleteConfirm", { name: esc(v.name || this.#autoName(v)) }) });
     if (!ok) return;
     if (this.#draft.editingId === v.id) this.#draft = emptyDraft(this.#draft);
     await deleteVision(v.id);

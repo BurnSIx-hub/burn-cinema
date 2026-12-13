@@ -7,6 +7,8 @@
 const MODULE_ID = "casting-call";
 const SETTING_SCENES = "scenes";
 
+import { askSure } from "../../scripts/ask-sure.mjs";
+
 const { ApplicationV2, HandlebarsApplicationMixin, DialogV2 } = foundry.applications.api;
 
 /* -------------------------------------------------------------------------- */
@@ -528,10 +530,10 @@ class SceneManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const role = findRole(findScene(getScenes(), sceneId), roleId);
     if (!role) return;
 
-    const confirmed = await DialogV2.confirm({
-      window: { title: game.i18n.localize("CASTING.RemoveRole") },
-      content: `<p>${game.i18n.format("CASTING.RemoveRoleConfirm", { name: foundry.utils.escapeHTML(role.roleName || "") })}</p>`
-    }).catch(() => false);
+    const confirmed = await askSure({
+      title: game.i18n.localize("CASTING.RemoveRole"),
+      content: game.i18n.format("CASTING.RemoveRoleConfirm", { name: foundry.utils.escapeHTML(role.roleName || "") })
+    });
     if (!confirmed) return;
 
     if (this.selectedRoleId === roleId) this.selectedRoleId = null;
@@ -602,10 +604,10 @@ class SceneManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const scene = findScene(getScenes(), id);
     if (!scene) return;
 
-    const confirmed = await DialogV2.confirm({
-      window: { title: game.i18n.localize("CASTING.DeleteScene") },
-      content: `<p>${game.i18n.format("CASTING.DeleteSceneConfirm", { name: foundry.utils.escapeHTML(scene.name) })}</p>`
-    }).catch(() => false);
+    const confirmed = await askSure({
+      title: game.i18n.localize("CASTING.DeleteScene"),
+      content: game.i18n.format("CASTING.DeleteSceneConfirm", { name: foundry.utils.escapeHTML(scene.name) })
+    });
     if (!confirmed) return;
 
     await releaseRoles(id); // Release all taken roles' ownership first
@@ -638,10 +640,11 @@ class SceneManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
       return;
     }
 
-    const confirmed = await DialogV2.confirm({
-      window: { title: game.i18n.localize("CASTING.ReleaseAll") },
-      content: `<p>${game.i18n.format("CASTING.ReleaseAllConfirm", { count: takenRoles.length })}</p>`
-    }).catch(() => false);
+    const confirmed = await askSure({
+      title: game.i18n.localize("CASTING.ReleaseAll"),
+      icon: "fa-solid fa-check",
+      content: game.i18n.format("CASTING.ReleaseAllConfirm", { count: takenRoles.length })
+    });
     if (!confirmed) return;
 
     await releaseRoles(id);
@@ -822,10 +825,11 @@ class ScenePickerApp extends HandlebarsApplicationMixin(ApplicationV2) {
         }
       }
       if (currentRoleName !== null) {
-        const ok = await DialogV2.confirm({
-          window: { title: game.i18n.localize("CASTING.SwitchRoleTitle") },
-          content: `<p>${game.i18n.format("CASTING.SwitchRoleConfirm", { name: foundry.utils.escapeHTML(currentRoleName) })}</p>`
-        }).catch(() => false);
+        const ok = await askSure({
+          title: game.i18n.localize("CASTING.SwitchRoleTitle"),
+          icon: "fa-solid fa-check",
+          content: game.i18n.format("CASTING.SwitchRoleConfirm", { name: foundry.utils.escapeHTML(currentRoleName) })
+        });
         if (!ok) return;
       }
     }

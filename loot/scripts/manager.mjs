@@ -8,6 +8,7 @@ import { CONTEST } from "./scatter-logic.mjs";
 import { dragByBody } from "./drag.mjs";
 import { faceOf } from "./panel.mjs";
 import { isLootable, isDead, skillLabel, syncFlag, pushViews, den, QUIET } from "./main.mjs";
+import { askSure } from "../../scripts/ask-sure.mjs";
 
 const { ApplicationV2 } = foundry.applications.api;
 const L = (k) => game.i18n.localize(`BURNLOOT.${k}`);
@@ -348,9 +349,9 @@ class LootManager extends ApplicationV2 {
   async #clear(list) {
     const full = list.filter((t) => tabOf(t) === "has");
     if (full.length) {
-      const ok = await foundry.applications.api.DialogV2.confirm({
-        window: { title: L("ClearTip") },
-        content: `<p>${esc(LF("ClearAsk", { names: full.map((t) => t.name).join(", ") }))}</p>`
+      const ok = await askSure({
+        title: L("ClearTip"), action: L("ClearBulk"),
+        content: esc(LF("ClearAsk", { names: full.map((t) => t.name).join(", ") }))
       });
       if (!ok) return;
     }
@@ -462,7 +463,7 @@ class LootManager extends ApplicationV2 {
     if (tool === "reset") {
       const keyed = list.filter(keyOf);
       if (!keyed.length) return;
-      const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: L("Reset") }, content: `<p>${esc(LF("ResetAsk", { name: keyed.map((t) => t.name).join(", ") }))}</p>` });
+      const ok = await askSure({ title: L("Reset"), icon: "fa-solid fa-rotate-left", content: esc(LF("ResetAsk", { name: keyed.map((t) => t.name).join(", ") })) });
       if (!ok) return;
       const del = foundry.data.operators.ForcedDeletion.create();
       for (const t of keyed) if (t.parent?.tokens.has(t.id)) await t.update({ [`flags.${MODULE_ID}.${FLAG}.tried`]: del }, { ...QUIET });

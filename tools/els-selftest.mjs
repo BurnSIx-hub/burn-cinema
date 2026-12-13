@@ -12,7 +12,7 @@
  * всё прошло.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import vm from "node:vm";
@@ -514,6 +514,9 @@ function check(name, cond, detail = "") {
 {
   const a = Object.keys(ru).sort().join(), b = Object.keys(en).sort().join();
   check("переводы: ключи ru и en совпадают", a === b);
+  // Вопросы — через askSure: на кнопках действие, а не «Да» и «Нет»
+  const yesNo = readdirSync(root, { recursive: true }).map(String).filter((f) => /^(?!tools|release)\w+[\\/](scripts[\\/])?[\w-]+\.m?js$/.test(f) && readFileSync(join(root, f), "utf8").includes("DialogV2.confirm("));
+  check("вопросы: нет кнопок «Да» и «Нет»", !yesNo.length, yesNo.join(", "));
   // Все части на всех языках из манифеста: одни ключи и одни подстановки
   const flat = (o, p = "") => Object.entries(o).flatMap(([k, v]) => (v && typeof v === "object" ? flat(v, `${p}${k}.`) : [[`${p}${k}`, String(v)]]));
   const marks = (t) => (t.match(/\{\w+\}/g) ?? []).sort().join();

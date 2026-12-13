@@ -84,7 +84,7 @@
   "burncinema.Madness.PickImage": "Guise image…",
   "burncinema.Madness.SavePreset": "Save to library",
   "burncinema.Madness.PresetSaved": "Saved to library: {name}",
-  "burncinema.Madness.LabelPlaceholder": "Another name above the token (empty — keep)",
+  "burncinema.Madness.LabelPlaceholder": "Another token name (empty — keep)",
   "burncinema.Madness.ByActor": "For every token of these actors on any scene",
   "burncinema.Madness.LookScale": "Scale",
   "burncinema.Madness.LookMirror": "Mirror",

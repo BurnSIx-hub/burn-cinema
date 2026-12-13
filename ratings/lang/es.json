@@ -1,0 +1,74 @@
+{
+  "session-ratings.App.Title": "Valoración de capítulos",
+  "session-ratings.App.NewChapter": "Nuevo capítulo",
+  "session-ratings.App.Empty": "Aún no hay capítulos.",
+  "session-ratings.App.EmptyPlayer": "El director de juego añadirá un capítulo y abrirá la votación al final de la sesión.",
+  "session-ratings.App.VotesCount": "Votos",
+  "session-ratings.App.YouVoted": "Ya has votado",
+  "session-ratings.App.Vote": "Valorar",
+  "session-ratings.App.OpenVote": "Abrir votación",
+  "session-ratings.App.CloseVote": "Cerrar votación",
+  "session-ratings.App.Voters": "Quién votó qué",
+  "session-ratings.App.Delete": "Eliminar",
+
+  "session-ratings.Controls.Open": "Valoración de capítulos (IMDB)",
+
+  "session-ratings.Settings.Criteria.Name": "Criterios de valoración",
+  "session-ratings.Settings.Criteria.Hint": "Lista de criterios separados por comas. Cada uno se puntúa de 1 a 10. Se aplica a los capítulos nuevos.",
+
+  "session-ratings.Defaults.Criteria": "Trama,Combate,Interpretación,Ambiente",
+  "session-ratings.Defaults.Overall": "General",
+
+  "session-ratings.Chapter.Untitled": "Capítulo {n}",
+
+  "session-ratings.Status.Open": "Votación abierta",
+
+  "session-ratings.Form.NewTitle": "Nuevo capítulo",
+  "session-ratings.Form.EditTitle": "Editar capítulo",
+  "session-ratings.Form.Title": "Título del capítulo",
+  "session-ratings.Form.Poster": "Póster (imagen)",
+  "session-ratings.Form.PosterHint": "ruta de una imagen, opcional",
+  "session-ratings.Form.Browse": "Examinar",
+  "session-ratings.Form.Description": "Descripción",
+  "session-ratings.Form.Save": "Guardar",
+  "session-ratings.Form.Cancel": "Cancelar",
+  "session-ratings.Form.Close": "Cerrar",
+
+  "session-ratings.Confirm.DeleteTitle": "Eliminar capítulo",
+  "session-ratings.Confirm.DeleteBody": "¿Eliminar el capítulo «{title}» y todas sus valoraciones? Esta acción no se puede deshacer.",
+
+  "session-ratings.Voters.Title": "Valoraciones: {title}",
+  "session-ratings.Voters.Player": "Jugador",
+  "session-ratings.Voters.Overall": "General",
+  "session-ratings.Voters.None": "Aún no ha votado nadie.",
+
+  "session-ratings.Vote.Title": "Valora el capítulo",
+  "session-ratings.Vote.Chapter": "Capítulo",
+  "session-ratings.Vote.Overall": "Tu nota general:",
+  "session-ratings.Vote.Submit": "Enviar valoración",
+  "session-ratings.Vote.Editing": "Ya has votado: puedes cambiar tu valoración.",
+  "session-ratings.Vote.Incomplete": "Puntúa todos los criterios.",
+  "session-ratings.Vote.Thanks": "¡Gracias por tu valoración!",
+
+  "session-ratings.Notify.GotVote": "{user} ha valorado el capítulo con {score}",
+  "session-ratings.Notify.VotingOpen": "Votación abierta: los jugadores han recibido la ventana de valoración.",
+  "session-ratings.Notify.KeyMismatch": "Voto no guardado: este navegador no tiene la clave que cifra los votos anteriores del capítulo. Importa la clave en «Clave de cifrado» y pide al jugador que vote de nuevo.",
+  "session-ratings.Notify.NoCrypto": "Voto no guardado: el navegador solo cifra las valoraciones por https o en localhost. Abre Foundry en una dirección así.",
+  "session-ratings.Notify.VoteNoGM": "No hay director de juego conectado: ahora no se puede guardar la valoración. Envíala cuando vuelva.",
+  "session-ratings.Notify.VoteClosed": "La votación de este capítulo ya está cerrada.",
+
+  "session-ratings.Card.Header": "Resultados del capítulo n.º {n}",
+  "session-ratings.Card.Votes": "Votantes: {n}",
+
+  "session-ratings.Key.Title": "Clave de cifrado",
+  "session-ratings.Key.Note": "Las valoraciones de los jugadores se guardan cifradas en el mundo. Solo esta clave puede descifrarlas: está únicamente en tu navegador y nunca se envía por la red. Cópiala y guárdala en un lugar seguro.",
+  "session-ratings.Key.Current": "Clave actual (cópiala como respaldo)",
+  "session-ratings.Key.NoneYet": "La clave se crea con tu primer capítulo o tu primer voto.",
+  "session-ratings.Key.Import": "Importar una clave",
+  "session-ratings.Key.ImportHint": "pega una clave de otro equipo",
+  "session-ratings.Key.Warn": "Si pierdes la clave, no se podrá recuperar el desglose por jugador (las medias del mundo se conservan). Al importar se sustituye la clave actual.",
+  "session-ratings.Key.DoImport": "Importar",
+  "session-ratings.Key.Imported": "Clave importada.",
+  "session-ratings.Key.Bad": "Esto no es una clave de cifrado: se conserva la clave anterior.",
+  "session-ratings.Key.CannotDecrypt": "No se han podido descifrar las valoraciones: este equipo no tiene la clave correspondiente. Impórtala en «Clave de cifrado»."
+}

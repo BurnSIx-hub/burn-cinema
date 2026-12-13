@@ -514,6 +514,19 @@ function check(name, cond, detail = "") {
 {
   const a = Object.keys(ru).sort().join(), b = Object.keys(en).sort().join();
   check("переводы: ключи ru и en совпадают", a === b);
+  // Все части на всех языках из манифеста: одни ключи и одни подстановки
+  const flat = (o, p = "") => Object.entries(o).flatMap(([k, v]) => (v && typeof v === "object" ? flat(v, `${p}${k}.`) : [[`${p}${k}`, String(v)]]));
+  const marks = (t) => (t.match(/\{\w+\}/g) ?? []).sort().join();
+  const man = JSON.parse(readFileSync(join(root, "module.json"), "utf8")).languages;
+  for (const { path } of man.filter((l) => l.lang === "ru")) {
+    const base = new Map(flat(JSON.parse(readFileSync(join(root, path), "utf8"))));
+    for (const lang of ["en", "es"]) {
+      const file = path.replace("ru.json", `${lang}.json`);
+      const own = man.some((l) => l.lang === lang && l.path === file) ? new Map(flat(JSON.parse(readFileSync(join(root, file), "utf8")))) : new Map();
+      const diff = [...base.keys()].filter((k) => !own.has(k) || marks(own.get(k)) !== marks(base.get(k))).concat([...own.keys()].filter((k) => !base.has(k)));
+      check(`переводы: ${file} совпадает с ru`, !diff.length, diff.slice(0, 5).join(", "));
+    }
+  }
 }
 
 // 12. Осмотр предметов (inspect/) — своя логика, общий прогон

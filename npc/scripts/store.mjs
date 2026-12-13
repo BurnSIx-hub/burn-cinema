@@ -103,6 +103,8 @@ export function cardsInFolder(cards, folders, folderId) {
 
 /* ───────────────────────────── файл ГМа ───────────────────────────── */
 
+const L = (k) => game.i18n.localize(`NPCCARDS.${k}`);
+const LF = (k, d) => game.i18n.format(`NPCCARDS.${k}`, d);
 const FP = () => foundry.applications.apps.FilePicker.implementation;
 // merged — другие файлы этого мира, уже влитые в наш (удалить их Foundry не умеет)
 const state = { cards: [], folders: [], merged: [], file: null, loaded: false, queue: Promise.resolve() };
@@ -125,7 +127,7 @@ async function writeFile(cards, folders = state.folders) {
   const name = state.file ?? newFileName(game.world.id);
   const file = new File([JSON.stringify({ version: 1, cards, folders, ...(state.merged.length ? { merged: state.merged } : {}) })], name, { type: "application/json" });
   const res = await FP().upload("data", STORE_DIR, file, {}, { notify: false });
-  if (!res?.path) throw new Error("NPC: файл базы не записан");
+  if (!res?.path) throw new Error(L("Err.notWritten"));
   state.file = name;
   state.cards = cards;
   state.folders = folders;
@@ -142,9 +144,9 @@ async function read(publishedNow) {
     const name = decodeURIComponent(path.split("/").pop());
     if (!isWorldFile(name, game.world.id)) continue;
     const r = await fetch(`${foundry.utils.getRoute(path)}?t=${Date.now()}`, { cache: "no-store" });
-    if (!r.ok) throw new Error(`NPC: не прочитан файл базы (${r.status})`);
+    if (!r.ok) throw new Error(LF("Err.notRead", { file: `${STORE_DIR}/${name}`, status: r.status }));
     let got;
-    try { got = parseBaseFile(await r.text()); } catch (e) { throw new Error(`${e.message} (${STORE_DIR}/${name})`); }
+    try { got = parseBaseFile(await r.text()); } catch (cause) { throw new Error(LF("Err.badFile", { file: `${STORE_DIR}/${name}` }), { cause }); }
     found.push({ name, ...got });
   }
   // Файлов может быть два: два ГМа завели базу разом или рядом положили копию.
@@ -175,7 +177,7 @@ export async function backupBase() {
   const name = `copy-${game.world.id}-${randomHex(16)}.json`;
   const file = new File([JSON.stringify({ version: 1, cards: state.cards, folders: state.folders })], name, { type: "application/json" });
   const res = await FP().upload("data", STORE_DIR, file, {}, { notify: false });
-  if (!res?.path) throw new Error("NPC: копия базы не записана");
+  if (!res?.path) throw new Error(L("Err.notWritten"));
 }
 
 export const isLoaded = () => state.loaded;

@@ -8,6 +8,8 @@
 
 import { MODULE_ID, FLAG, STORE_DIR, readFile, buildFile, newFileName, isWorldFile, isKey, normalizeRecord, bodyTab } from "./logic.mjs";
 
+const L = (k) => game.i18n.localize(`BURNLOOT.${k}`);
+const LF = (k, d) => game.i18n.format(`BURNLOOT.${k}`, d);
 const FP = () => foundry.applications.apps.FilePicker.implementation;
 const state = { bodies: {}, gone: {}, file: null, text: "", loaded: false, queue: Promise.resolve() };
 const tabs = new Map(); // ключ → вкладка: окно и мешочки спрашивают её на каждой перерисовке
@@ -29,11 +31,11 @@ async function read() {
     const name = decodeURIComponent(path.split("/").pop());
     if (!isWorldFile(name, game.world.id)) continue;
     const r = await fetch(`${foundry.utils.getRoute(path)}?t=${Date.now()}`, { cache: "no-store" });
-    if (!r.ok) throw new Error(`Добыча: не прочитан файл хранилища (${r.status})`);
+    if (!r.ok) throw new Error(LF("Err.notRead", { file: `${STORE_DIR}/${name}`, status: r.status }));
     let got;
     const raw = await r.text();
     text += raw;
-    try { got = readFile(raw); } catch (e) { throw new Error(`${e.message} (${STORE_DIR}/${name})`); }
+    try { got = readFile(raw); } catch (cause) { throw new Error(LF("Err.badFile", { file: `${STORE_DIR}/${name}` }), { cause }); }
     file = name;
     Object.assign(bodies, got.bodies);
     Object.assign(gone, got.gone);
@@ -118,7 +120,7 @@ export function mutate(fn, extraKeys = []) {
     const built = buildFile(work, used, state.gone);
     const file = new File([JSON.stringify(built)], name, { type: "application/json" });
     const res = await FP().upload("data", STORE_DIR, file, {}, { notify: false });
-    if (!res?.path) throw new Error("Добыча: файл не записан");
+    if (!res?.path) throw new Error(L("Err.notWritten"));
     state.file = name;
     setBodies(built.bodies);
     state.gone = built.gone;

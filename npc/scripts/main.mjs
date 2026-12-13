@@ -105,7 +105,7 @@ async function uploadImage(file) {
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
   const renamed = new File([file], `${Date.now()}-${safeName}`, { type: file.type });
   const res = await fp.upload("data", dir, renamed, {}, { notify: false });
-  if (!res?.path) throw new Error("сервер не вернул путь к файлу");
+  if (!res?.path) throw new Error(L("Err.noPath"));
   return res.path;
 }
 

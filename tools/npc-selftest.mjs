@@ -69,10 +69,11 @@ export async function runNpcTests(check) {
   check("npc: в Мастерской сдвиг мыши делится на масштаб карточки", /\(ev\.clientX - sx\) \/ STAGE_SCALE/.test(main));
   check("npc: игрок получает карточку без полей ГМа", (main.match(/card: publicCard\(card\)/g) ?? []).length === 3);
 
-  // Тексты: каждый ключ из кода есть в обоих языках
-  const keys = new Set([...main.matchAll(/\bLF?\("([A-Za-z.]+)"/g)].map(m => m[1]));
+  // Тексты: каждый ключ из кода есть во всех языках
+  const store = readFileSync(join(root, "npc/scripts/store.mjs"), "utf8");
+  const keys = new Set([...(main + store).matchAll(/\bLF?\("([A-Za-z.]+)"/g)].map(m => m[1]));
   for (const m of main.matchAll(/"NPCCARDS\.([A-Za-z.]+)"/g)) keys.add(m[1]);
-  for (const lang of ["ru", "en"]) {
+  for (const lang of ["ru", "en", "es"]) {
     const dict = JSON.parse(readFileSync(join(root, `npc/lang/${lang}.json`), "utf8"));
     const missing = [...keys].filter(k => !(`NPCCARDS.${k}` in dict));
     check(`npc: все строки окна есть в ${lang}.json`, !missing.length, missing.join(", "));

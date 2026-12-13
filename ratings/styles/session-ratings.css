@@ -191,7 +191,7 @@
 /* ------------------------------------------------------------- create form -- */
 
 .sr-form { display: flex; flex-direction: column; gap: 10px; }
-.sr-form .form-group { display: flex; flex-direction: column; gap: 4px; }
+.sr-form .form-group { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
 .sr-file-row { display: flex; gap: 6px; }
 .sr-file-row input { flex: 1 1 auto; }
 .sr-file-pick { flex: 0 0 auto; width: auto; cursor: pointer; }

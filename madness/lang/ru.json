@@ -84,7 +84,7 @@
   "burncinema.Madness.PickImage": "Картинка облика…",
   "burncinema.Madness.SavePreset": "В библиотеку",
   "burncinema.Madness.PresetSaved": "В библиотеку: {name}",
-  "burncinema.Madness.LabelPlaceholder": "Другое имя над токеном (пусто — не менять)",
+  "burncinema.Madness.LabelPlaceholder": "Другое имя токена (пусто — прежнее)",
   "burncinema.Madness.ByActor": "Для всех токенов этих актёров на любой сцене",
   "burncinema.Madness.LookScale": "Масштаб",
   "burncinema.Madness.LookMirror": "Отразить",

@@ -51,6 +51,11 @@
       "path": "casting/lang/en.json"
     },
     {
+      "lang": "es",
+      "name": "Español",
+      "path": "casting/lang/es.json"
+    },
+    {
       "lang": "ru",
       "name": "Русский",
       "path": "narrator/lang/ru.json"
@@ -59,6 +64,11 @@
       "lang": "en",
       "name": "English",
       "path": "narrator/lang/en.json"
+    },
+    {
+      "lang": "es",
+      "name": "Español",
+      "path": "narrator/lang/es.json"
     },
     {
       "lang": "ru",
@@ -71,6 +81,11 @@
       "path": "els/lang/en.json"
     },
     {
+      "lang": "es",
+      "name": "Español",
+      "path": "els/lang/es.json"
+    },
+    {
       "lang": "ru",
       "name": "Русский",
       "path": "ratings/lang/ru.json"
@@ -79,6 +94,11 @@
       "lang": "en",
       "name": "English",
       "path": "ratings/lang/en.json"
+    },
+    {
+      "lang": "es",
+      "name": "Español",
+      "path": "ratings/lang/es.json"
     },
     {
       "lang": "ru",
@@ -91,6 +111,11 @@
       "path": "npc/lang/en.json"
     },
     {
+      "lang": "es",
+      "name": "Español",
+      "path": "npc/lang/es.json"
+    },
+    {
       "lang": "ru",
       "name": "Русский",
       "path": "madness/lang/ru.json"
@@ -99,6 +124,11 @@
       "lang": "en",
       "name": "English",
       "path": "madness/lang/en.json"
+    },
+    {
+      "lang": "es",
+      "name": "Español",
+      "path": "madness/lang/es.json"
     },
     {
       "lang": "ru",
@@ -111,6 +141,11 @@
       "path": "inspect/lang/en.json"
     },
     {
+      "lang": "es",
+      "name": "Español",
+      "path": "inspect/lang/es.json"
+    },
+    {
       "lang": "ru",
       "name": "Русский",
       "path": "loot/lang/ru.json"
@@ -119,6 +154,11 @@
       "lang": "en",
       "name": "English",
       "path": "loot/lang/en.json"
+    },
+    {
+      "lang": "es",
+      "name": "Español",
+      "path": "loot/lang/es.json"
     }
   ],
   "socket": true,

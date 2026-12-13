@@ -412,7 +412,7 @@ async function giveItems(actor, list, given = new Set()) {
   if (creates.length) {
     const made = await actor.createEmbeddedDocuments("Item", creates, { keepId: true });
     for (const x of made) if (lootIds.has(x.id)) given.add(lootIds.get(x.id));
-    if (made.length !== creates.length) throw new Error("создание вещей отменено другим модулем");
+    if (made.length !== creates.length) throw new Error(L("Err.blocked"));
   }
   if (updates.length) {
     await actor.updateEmbeddedDocuments("Item", updates);

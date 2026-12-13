@@ -163,7 +163,7 @@ export async function runLootTests(check) {
   // Файлы модуля
   const mod = JSON.parse(readFileSync(join(root, "module.json"), "utf8"));
   const files = [...mod.esmodules, ...mod.styles, ...mod.languages.map((l) => l.path)].filter((f) => f.startsWith("loot/"));
-  check("добыча: подключена в module.json", files.length === 4 && files.every((f) => existsSync(join(root, f))), files.join());
+  check("добыча: подключена в module.json", files.length === 2 + mod.languages.filter((l) => l.path.startsWith("loot/")).length && files.length >= 5 && files.every((f) => existsSync(join(root, f))), files.join());
   const css = readFileSync(join(root, "loot/styles/loot.css"), "utf8");
   const looks = readFileSync(join(root, "loot/scripts/panel.mjs"), "utf8").match(/LOOKS = \[([^\]]+)\]/)[1].match(/\w+/g);
   const ruLook = JSON.parse(readFileSync(join(root, "loot/lang/ru.json"), "utf8")).BURNLOOT.Look;

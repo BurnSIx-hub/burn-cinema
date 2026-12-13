@@ -49,11 +49,18 @@ async function ensureDir() {
   }
 }
 
-async function readFile(path, tries = 2) {
+/**
+ * Файл хранилища или дневника. Оборванный — ошибка, а не «пусто»: его мог как раз
+ * писать другой ГМ, и следующая запись стёрла бы все тексты.
+ */
+export async function readFile(path, tries = 2) {
   try {
     const r = await fetch(`${foundry.utils.getRoute(path)}?t=${Date.now()}`, { cache: "no-store" });
     if (!r.ok) throw new Error(`${path}: ${r.status}`);
-    return await r.text();
+    const text = await r.text();
+    if (text.trim()) JSON.parse(text);
+    else if (tries > 1) throw new Error(`${path}: пустой файл`);
+    return text;
   } catch (e) {
     if (tries <= 1) throw e;
     await new Promise((ok) => setTimeout(ok, 500));

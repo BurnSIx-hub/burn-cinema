@@ -27,6 +27,7 @@
     "BrokenSuffix": "(повреждено)",
     "TakeTip": "Забрать",
     "TakeAll": "Забрать всё",
+    "Inspect": "Осмотреть",
     "Split": "поровну",
     "SearchBtn": "Обыскать: {skill}",
     "HarvestBtn": "Разделать: {skill}",

@@ -16,6 +16,22 @@ export const REPEAT = Object.freeze({ ALWAYS: "always", REMEMBER: "remember", ON
 export const CHECK = Object.freeze({ NONE: "none", ROLL: "roll", PASSIVE: "passive" });
 /** Итог осмотра. */
 export const OUTCOME = Object.freeze({ PLAIN: "plain", SUCCESS: "success", FAIL: "fail" });
+/** К чему привязана зона: "" — сама по себе, стена, дверь, токен. */
+export const TARGET = Object.freeze({ NONE: "", WALL: "wall", DOOR: "door", TOKEN: "token" });
+/** Что делает проверка: осмотреть или прислушаться. */
+export const ACT = Object.freeze({ LOOK: "look", LISTEN: "listen" });
+
+/** Главное состояние зоны: единственное у предмета, «закрыта» у двери, «мёртв» у токена. */
+export const MAIN = "main";
+/** Состояния по виду привязки, главное первым. */
+export const STATES = Object.freeze({
+  [TARGET.NONE]: Object.freeze([MAIN]),
+  [TARGET.WALL]: Object.freeze([MAIN, "found"]),
+  [TARGET.DOOR]: Object.freeze([MAIN, "locked", "open"]),
+  [TARGET.TOKEN]: Object.freeze([MAIN, "alive"])
+});
+/** Проверка зоны старого вида (checkMode в system): под этим id помнится её итог. */
+export const OLD_CHECK = "c0";
 
 /**
  * Значения system по умолчанию — публичная часть зоны, она лежит в регионе
@@ -32,12 +48,17 @@ export const DEFAULTS = Object.freeze({
   range: 0,
   repeat: REPEAT.REMEMBER,
   sound: "",
-  duration: 0
+  duration: 0,
+  target: Object.freeze({ kind: TARGET.NONE, walls: Object.freeze([]) }),
+  states: Object.freeze([])
 });
 
 /** Секретная часть зоны — живёт только в файле хранилища, игрокам не уходит. */
 export const SECRET_DEFAULTS = Object.freeze({ text: "", textFail: "", gmNote: "" });
 export const SECRET_FIELDS = Object.freeze(Object.keys(SECRET_DEFAULTS));
+
+/** Блик для внимательных: от какого пассивного Восприятия и с какого расстояния. */
+export const GLINT = Object.freeze({ dc: 14, range: 15 });
 
 /** Папка хранилища текстов в источнике «data». Список файлов в ней сервер
  * отдаёт только пользователям с правом FILES_BROWSE. */
@@ -51,6 +72,39 @@ const num = (v, d, min = 0) => {
 };
 const str = (v) => (typeof v === "string" ? v : v == null ? "" : String(v));
 const KEY_RE = /^[A-Za-z0-9_-]{8,64}$/;
+const ID_RE = /^[A-Za-z0-9]{1,16}$/;
+const obj = (v) => (v && typeof v === "object" ? v : {});
+const list = (v) => (Array.isArray(v) ? v : []);
+
+/** Пустой ли текст: разметка без слов и картинок — тоже пусто. */
+export function isBlank(html) {
+  const s = str(html);
+  if (/<(img|video|audio|iframe|hr|table)\b/i.test(s)) return false;
+  return !s.replace(/<[^>]*>/g, "").replace(/&nbsp;|\u00a0|\u200b/g, " ").trim();
+}
+
+function normalizeCheck(c) {
+  if (!ID_RE.test(str(c?.id))) return null;
+  return {
+    id: c.id,
+    act: pickEnum(c.act, ACT, ACT.LOOK),
+    skill: str(c.skill).trim() || DEFAULTS.skill,
+    mode: c.mode === CHECK.PASSIVE ? CHECK.PASSIVE : CHECK.ROLL,
+    dc: Math.round(num(c.dc, DEFAULTS.dc, 0))
+  };
+}
+
+function normalizeStates(src, kind) {
+  const out = [];
+  for (const id of STATES[kind]) {
+    const st = list(src).find((x) => x?.id === id);
+    if (!st) continue;
+    const seen = new Set();
+    const checks = list(st.checks).map(normalizeCheck).filter((c) => c && !seen.has(c.id) && seen.add(c.id));
+    if (st.intro === true || checks.length) out.push({ id, intro: st.intro === true, checks });
+  }
+  return out;
+}
 
 /**
  * Приводит произвольный объект (выгрузка Картографа, старая версия, ручной
@@ -60,6 +114,7 @@ const KEY_RE = /^[A-Za-z0-9_-]{8,64}$/;
 export function normalizeSystem(src = {}) {
   const s = src ?? {};
   const key = str(s.textKey).trim();
+  const kind = pickEnum(s.target?.kind, TARGET, TARGET.NONE);
   return {
     textKey: KEY_RE.test(key) ? key : "",
     title: str(s.title).trim(),
@@ -70,14 +125,31 @@ export function normalizeSystem(src = {}) {
     range: num(s.range, DEFAULTS.range, 0),
     repeat: pickEnum(s.repeat, REPEAT, DEFAULTS.repeat),
     sound: str(s.sound).trim(),
-    duration: num(s.duration, DEFAULTS.duration, 0)
+    duration: num(s.duration, DEFAULTS.duration, 0),
+    target: { kind, walls: [...new Set(list(s.target?.walls).filter((w) => typeof w === "string" && w))] },
+    states: normalizeStates(s.states, kind)
   };
 }
 
 /** Секретные тексты зоны с допустимыми значениями. */
 export function normalizeSecret(src = {}) {
   const s = src ?? {};
-  return { text: str(s.text), textFail: str(s.textFail), gmNote: str(s.gmNote) };
+  const out = { text: str(s.text), textFail: str(s.textFail), gmNote: str(s.gmNote) };
+  const states = {};
+  for (const [id, st] of Object.entries(obj(s.states))) {
+    if (!ID_RE.test(id)) continue;
+    const checks = {};
+    for (const [cid, c] of Object.entries(obj(st?.checks))) {
+      if (ID_RE.test(cid)) checks[cid] = { ok: str(c?.ok), fail: str(c?.fail) };
+    }
+    states[id] = { text: str(st?.text), reveal: st?.reveal === true, checks };
+  }
+  // У зон старого вида и выгрузок Картографа состояний нет — поля в файле тоже
+  if (Object.keys(states).length) out.states = states;
+  if (s.glint && typeof s.glint === "object") {
+    out.glint = { dc: Math.min(40, Math.round(num(s.glint.dc, GLINT.dc))), range: num(s.glint.range, GLINT.range) };
+  }
+  return out;
 }
 
 /** Есть ли в объекте хоть один непустой текст (для перевода зон 1.3.0). */
@@ -121,7 +193,7 @@ export function parseStoreFile(json) {
   return out;
 }
 
-const sameSecret = (a, b) => SECRET_FIELDS.every((f) => a[f] === b[f]);
+const sameSecret = (a, b) => JSON.stringify(normalizeSecret(a)) === JSON.stringify(normalizeSecret(b));
 
 /**
  * Сводит файлы хранилища в один набор. Файл мира главнее остальных (выгрузки
@@ -178,39 +250,181 @@ export function memoryKey({ actorId, tokenId, userId } = {}) {
   return `u_${userId ?? "x"}`;
 }
 
+/* ───────────────────────── Состояния и проверки ──────────────────────────── */
+
 /**
- * Что делать с кликом с учётом памяти зоны.
- * @returns {{allowed: boolean, reuse: string|null, needRoll: boolean}}
- *   allowed — можно ли осматривать; reuse — запомненный итог (бросать не надо);
- *   needRoll — нужен ли бросок от игрока.
+ * Публичные состояния зоны. У зоны старого вида (и у выгрузки Картографа) поля
+ * states нет: её единственная проверка лежит в checkMode, skill и dc.
  */
-export function planInspection(sys, seen) {
+export function statesOf(sys) {
   const s = normalizeSystem(sys);
-  const prev = seen?.o ?? null;
-  if (prev && s.repeat === REPEAT.ONCE) return { allowed: false, reuse: prev, needRoll: false };
-  if (prev && s.repeat === REPEAT.REMEMBER) return { allowed: true, reuse: prev, needRoll: false };
-  return { allowed: true, reuse: null, needRoll: s.checkMode === CHECK.ROLL };
+  if (s.states.length) return s.states;
+  if (s.checkMode === CHECK.NONE) return [{ id: MAIN, intro: true, checks: [] }];
+  return [{ id: MAIN, intro: false, checks: [{ id: OLD_CHECK, act: ACT.LOOK, skill: s.skill, mode: s.checkMode, dc: s.dc }] }];
 }
 
 /**
- * Итог по проверке.
- * @param {object} sys
- * @param {{total?: number, passive?: number}} res — бросок или пассивное значение
+ * Какой текст действует сейчас. now — что с предметом на деле ("main", "locked",
+ * "open", "found", "alive"). Не заданное у двери и стены берётся от главного;
+ * у токена запасного нет: без текста для живого осматривать живого нельзя.
+ * @returns {{id: string, intro: boolean, checks: object[]}|null}
  */
-export function resolveOutcome(sys, res = {}) {
-  const s = normalizeSystem(sys);
-  if (s.checkMode === CHECK.NONE) return OUTCOME.PLAIN;
-  const value = s.checkMode === CHECK.PASSIVE ? res.passive : res.total;
-  if (!Number.isFinite(Number(value))) return OUTCOME.FAIL;
-  return Number(value) >= s.dc ? OUTCOME.SUCCESS : OUTCOME.FAIL;
+export function stateFor(sys, now = MAIN) {
+  const { target, states: own } = normalizeSystem(sys);
+  if (target.kind === TARGET.TOKEN) return own.find((x) => x.id === now) ?? null;
+  const states = statesOf(sys);
+  const st = states.find((x) => x.id === now) ?? states.find((x) => x.id === MAIN) ?? null;
+  // У распахнутой двери прислушиваться не к чему
+  if (!st || now !== "open") return st;
+  const checks = st.checks.filter((c) => c.act !== ACT.LISTEN);
+  return st.intro || checks.length ? { ...st, checks } : null;
 }
 
-/** Текст под итог (по секретной части зоны). Пустой текст заменяется fallback
- * («Ничего примечательного»), чтобы плашка не вышла пустой. */
-export function textFor(secret, outcome, fallback = "") {
-  const s = normalizeSecret(secret);
-  const t = outcome === OUTCOME.FAIL ? s.textFail : s.text;
-  return t.trim() ? t : fallback;
+/** Тексты состояния: {text, reveal, checks: {id: {ok, fail}}}. */
+export function secretFor(sys, secret, stateId = MAIN) {
+  const sec = normalizeSecret(secret);
+  const old = !normalizeSystem(sys).states.length;
+  if (!old && sec.states) return sec.states[stateId] ?? { text: "", reveal: false, checks: {} };
+  if (stateId !== MAIN) return { text: "", reveal: false, checks: {} };
+  const checked = statesOf(sys)[0]?.checks[0];
+  return checked
+    ? { text: "", reveal: false, checks: { [checked.id]: { ok: sec.text, fail: sec.textFail } } }
+    : { text: sec.text, reveal: false, checks: {} };
+}
+
+const known = (o) => (o === OUTCOME.SUCCESS || o === OUTCOME.FAIL ? o : null);
+
+/** Запомненный итог проверки. Память до 1.7.0 хранила один итог на зону — поле o. */
+export function seenOutcome(seen, stateId, checkId) {
+  return known(seen?.c?.[`${stateId}_${checkId}`])
+    ?? (stateId === MAIN && checkId === OLD_CHECK ? known(seen?.o) : null);
+}
+
+/** Смотрел ли персонаж зону в этом состоянии. */
+export function seenState(seen, stateId) {
+  return !!seen?.s?.[stateId] || (stateId === MAIN && !!seen?.o);
+}
+
+/** Запомненные итоги всех проверок состояния: {id: итог}. */
+export function rememberedOf(sys, state, seen) {
+  const out = {};
+  if (!seen || normalizeSystem(sys).repeat === REPEAT.ALWAYS) return out;
+  for (const c of state.checks) {
+    const o = seenOutcome(seen, state.id, c.id);
+    if (o) out[c.id] = o;
+  }
+  return out;
+}
+
+/**
+ * Что делать со щелчком.
+ * @returns {{allowed: boolean, roll: object|null}} roll — проверка, которую
+ *   бросают сразу: она одна, а «Видно сразу» пусто, показать до броска нечего.
+ */
+export function planInspection(sys, state, seen) {
+  if (!state) return { allowed: false, roll: null };
+  const done = rememberedOf(sys, state, seen);
+  const pending = state.checks.filter((c) => !done[c.id]);
+  if (normalizeSystem(sys).repeat === REPEAT.ONCE && seenState(seen, state.id) && !pending.length) return { allowed: false, roll: null };
+  const one = !state.intro && state.checks.length === 1 ? pending[0] : null;
+  return { allowed: true, roll: one?.mode === CHECK.ROLL && one.act === ACT.LOOK ? one : null };
+}
+
+/** Итог проверки по броску или пассивному значению. */
+export function resolveCheck(check, value) {
+  return value !== null && value !== "" && Number.isFinite(Number(value)) && Number(value) >= check.dc ? OUTCOME.SUCCESS : OUTCOME.FAIL;
+}
+
+/**
+ * Что написать в плашке.
+ * @param {object} state — из stateFor
+ * @param {object} texts — из secretFor
+ * @param {Record<string, string>} outcomes — итоги проверок
+ * @returns {{parts: {id, html, check, outcome}[], pending: object[]}}
+ *   check у части пуст — это «Видно сразу»; html пуст — показать запасной текст;
+ *   pending — проверки, которые игрок ещё может бросить.
+ */
+export function composeView(state, texts, outcomes = {}) {
+  const parts = [], pending = [];
+  if (!isBlank(texts.text)) parts.push({ id: "intro", html: texts.text, check: null, outcome: OUTCOME.PLAIN });
+  let silent = null;
+  for (const c of state.checks) {
+    const o = known(outcomes[c.id]);
+    if (!o) {
+      if (c.mode === CHECK.ROLL) pending.push(c);
+      continue;
+    }
+    const t = texts.checks?.[c.id] ?? {};
+    const html = o === OUTCOME.SUCCESS ? t.ok : t.fail;
+    const part = { id: c.id, html: isBlank(html) ? "" : html, check: c, outcome: o };
+    // Пассивную проверку игрок не бросал: о её провале без текста молчим
+    if (c.mode === CHECK.PASSIVE && o === OUTCOME.FAIL && !part.html) silent = part;
+    else parts.push(part);
+  }
+  if (!parts.length && !pending.length) parts.push(silent ?? { id: "intro", html: "", check: null, outcome: OUTCOME.PLAIN });
+  return { parts, pending };
+}
+
+/** Обновление памяти после осмотра: плоские пути внутри записи персонажа. */
+export function memoryUpdate(stateId, outcomes) {
+  const out = { [`s.${stateId}`]: 1 };
+  for (const [id, o] of Object.entries(outcomes)) out[`c.${stateId}_${id}`] = o;
+  return out;
+}
+
+/* ───────────────────────── Правка в окне Мастера ─────────────────────────── */
+
+export const newCheckId = () => `c${randomHex(3)}`;
+
+/** Зона одним объектом, публичное вместе с текстами, — так её правит окно. */
+export function toModel(sys, secret) {
+  const s = normalizeSystem(sys), sec = normalizeSecret(secret);
+  const states = {};
+  for (const id of STATES[s.target.kind]) {
+    const pub = statesOf(s).find((x) => x.id === id);
+    const t = secretFor(s, secret, id);
+    states[id] = {
+      text: t.text, reveal: t.reveal,
+      checks: (pub?.checks ?? []).map((c) => ({ ...c, ok: t.checks[c.id]?.ok ?? "", fail: t.checks[c.id]?.fail ?? "" }))
+    };
+  }
+  return {
+    title: s.title, visibility: s.visibility, range: s.range, repeat: s.repeat, sound: s.sound, duration: s.duration,
+    target: s.target, states, gmNote: sec.gmNote, glint: { on: !!sec.glint, ...(sec.glint ?? GLINT) }
+  };
+}
+
+/**
+ * Обратно: публичная часть и тексты. Поля старого вида (checkMode, text…)
+ * заполняются по главному состоянию: их читают Картограф и прежние версии.
+ */
+export function fromModel(model, textKey) {
+  const kind = pickEnum(model.target?.kind, TARGET, TARGET.NONE);
+  const states = [], texts = {};
+  for (const id of STATES[kind]) {
+    const st = model.states?.[id];
+    if (!st) continue;
+    const intro = !isBlank(st.text);
+    if (!intro && !st.checks.length && !st.reveal) continue;
+    if (intro || st.checks.length) states.push({ id, intro, checks: st.checks });
+    texts[id] = {
+      text: intro ? st.text : "", reveal: st.reveal,
+      checks: Object.fromEntries(st.checks.map((c) => [c.id, { ok: isBlank(c.ok) ? "" : c.ok, fail: isBlank(c.fail) ? "" : c.fail }]))
+    };
+  }
+  const main = states.find((x) => x.id === MAIN);
+  const one = main && !main.intro && main.checks[0]?.act === ACT.LOOK ? main.checks[0] : null;
+  const t = texts[MAIN];
+  return {
+    system: normalizeSystem({
+      ...model, textKey, states,
+      checkMode: one?.mode ?? CHECK.NONE, skill: one?.skill ?? DEFAULTS.skill, dc: one?.dc ?? DEFAULTS.dc
+    }),
+    secret: normalizeSecret({
+      text: one ? t.checks[one.id].ok : t?.text ?? "", textFail: one ? t.checks[one.id].fail : "",
+      gmNote: isBlank(model.gmNote) ? "" : model.gmNote, states: texts, glint: model.glint?.on ? model.glint : null
+    })
+  };
 }
 
 /**
@@ -269,6 +483,26 @@ export function distToPolygons(x, y, polys) {
     }
   }
   return inside ? 0 : best;
+}
+
+/** Как близко к зоне прошёл путь из точек {x, y}, px; step — шаг проверки вдоль пути. */
+export function pathDistance(points, polys, step = 50) {
+  let best = Infinity;
+  points.forEach((b, i) => {
+    const a = points[i - 1] ?? b;
+    const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / step));
+    for (let j = i ? 1 : 0; j <= n && best; j++) {
+      best = Math.min(best, distToPolygons(a.x + ((b.x - a.x) * j) / n, a.y + ((b.y - a.y) * j) / n, polys));
+    }
+  });
+  return best;
+}
+
+/** Полоса вдоль отрезка стены: четырёхугольник, half — половина ширины, px. */
+export function stripAround([ax, ay, bx, by], half) {
+  const len = Math.hypot(bx - ax, by - ay) || 1;
+  const nx = (-(by - ay) / len) * half, ny = ((bx - ax) / len) * half;
+  return [ax + nx, ay + ny, bx + nx, by + ny, bx - nx, by - ny, ax - nx, ay - ny];
 }
 
 /** Пиксели в единицы сцены (футы и т. п.). */

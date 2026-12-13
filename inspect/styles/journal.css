@@ -1,0 +1,152 @@
+/* 🔥 Дневник находок. Всё в координатах книги 1280 × 860, под экран её масштабирует journal.mjs */
+
+#burn-journal {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-index-window, 100) - 5); /* над панелями, под окнами: ссылка из дневника открывается поверх */
+  overflow: hidden;
+  background: rgba(9, 6, 12, 0);
+  transition: background 0.28s;
+  user-select: none;
+}
+#burn-journal.open { background: rgba(9, 6, 12, 0.72); }
+#burn-journal .bj-fit { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+#burn-journal .bj-book {
+  --ink: #2d1a0c;
+  --red: #7a1d12;
+  --dim: #6d4e2b;
+  --rule: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 7' preserveAspectRatio='none'%3E%3Cpath d='M0 3.6C40 2.6 110 2.7 160 3.5C110 4.6 40 4.8 0 3.6Z' fill='%236d4e2b' opacity='.75'/%3E%3C/svg%3E");
+  position: absolute;
+  left: -640px;
+  top: -430px;
+  width: 1280px;
+  height: 860px;
+  outline: 0;
+  font: 22px/1.34 "Alegreya", "Palatino Linotype", serif;
+  color: var(--ink);
+  transition: opacity 0.28s, transform 0.34s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+#burn-journal .bj-book.off { opacity: 0; transform: scale(0.94) translateY(16px); pointer-events: none; }
+#burn-journal :is(div, span, label, button, img, h1, select, input) { box-sizing: border-box; }
+#burn-journal img { border: 0; max-width: none; }
+#burn-journal .art { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#burn-journal button {
+  display: block; width: auto; height: auto; min-height: 0; margin: 0; padding: 0;
+  font: inherit; color: inherit; background: none; border: 0; border-radius: 4px; box-shadow: none; cursor: pointer;
+}
+#burn-journal :is(button, select, .pin):focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+
+/* Страницы */
+#burn-journal .side { position: absolute; top: 75px; width: 525px; height: 675px; overflow: hidden; }
+#burn-journal .side.L { left: 115px; }
+#burn-journal .side.R { left: 640px; }
+#burn-journal .in { position: absolute; inset: 38px 52px 30px 44px; display: flex; flex-direction: column; }
+#burn-journal .side.R > .in { inset: 38px 46px 30px 58px; }
+#burn-journal .num { margin-top: auto; padding-top: 4px; text-align: center; font-size: 18px; line-height: 1.2; color: var(--dim); }
+#burn-journal .run { display: flex; align-items: center; gap: 12px; font-size: 17px; font-variant: small-caps; letter-spacing: 0.12em; color: var(--dim); }
+#burn-journal .run > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#burn-journal .run::before, #burn-journal .run::after { content: ""; flex: 1 0 40px; height: 7px; background: no-repeat center / 100% 7px var(--rule); }
+#burn-journal .run::after { scale: -1 1; }
+
+/* Находка слева: рисунок и подпись */
+#burn-journal .plate { flex: 1; min-height: 0; display: grid; place-items: center; margin: 8px -14px 0; }
+#burn-journal .plate .end { margin: 0; scale: 1.6; opacity: 0.5; }
+#burn-journal .plate img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+#burn-journal .say { margin: 2px 0 12px; text-align: center; font: 31px/1.02 "Caveat", cursive; color: #3c2412; rotate: -1.2deg; text-wrap: balance; overflow-wrap: anywhere; }
+#burn-journal .fresh { animation: bj-fresh 0.45s ease-out; }
+@keyframes bj-fresh { from { opacity: 0; } }
+
+/* Находка справа: тексты */
+#burn-journal h1 { margin: 22px 0 0; padding: 0; border: 0; font: 700 42px/1.02 "Alegreya", serif; letter-spacing: -0.005em; color: var(--ink); text-shadow: none; text-wrap: balance; overflow-wrap: anywhere; }
+#burn-journal h1.long { font-size: 31px; line-height: 1.08; }
+#burn-journal .fl { flex: none; display: block; width: 210px; height: 15px; margin: 11px 0 15px; }
+#burn-journal .flow { flex: 0 1 auto; min-height: 0; margin: 0 -12px 0 -6px; padding: 0 12px 6px 6px; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: rgba(109, 78, 43, 0.55) transparent; user-select: text; }
+#burn-journal .flow p { margin: 0 0 0.35em; }
+#burn-journal .flow p:last-child { margin-bottom: 0; }
+#burn-journal .txt { display: flow-root; hyphens: auto; text-wrap: pretty; overflow-wrap: anywhere; }
+#burn-journal .txt + .txt { margin-top: 10px; }
+#burn-journal .txt.cap::first-letter { float: left; font-size: 71px; line-height: 0.78; font-weight: 700; padding: 6px 8px 0 0; color: var(--red); }
+#burn-journal .chk { position: relative; min-height: 38px; margin-top: 17px; padding-left: 46px; overflow-wrap: anywhere; }
+#burn-journal .flow > .chk:first-child { margin-top: 2px; }
+#burn-journal .chk > svg { position: absolute; left: 0; top: 3px; width: 33px; height: 33px; }
+#burn-journal .chk > b { display: block; font-size: 18px; font-weight: 400; font-style: italic; color: var(--red); }
+#burn-journal .chk.no, #burn-journal .chk.no > b { color: var(--dim); }
+#burn-journal .flow a, #burn-journal .flow .inline-roll { padding: 0; color: var(--red); background: none; border: 0; text-decoration: underline dotted 1px; text-underline-offset: 3px; }
+#burn-journal .pin { display: block; width: fit-content; margin: 16px auto 8px; cursor: zoom-in; transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.3, 1); }
+#burn-journal .pin:hover { transform: scale(1.03); }
+#burn-journal .pin img { display: block; }
+#burn-journal .pin.paper { transform: rotate(-1.8deg); }
+#burn-journal .pin.paper:hover { transform: scale(1.03); }
+#burn-journal .end { flex: none; display: block; width: 120px; height: 26px; margin: 18px auto 0; opacity: 0.75; }
+
+/* Оглавление. Высоты строк те же, что в finds.mjs: ROW */
+#burn-journal .ttl { margin: 14px 0 0; text-align: center; font-size: 58px; line-height: 1; }
+#burn-journal .ttl + .fl { width: 260px; margin: 8px auto; }
+#burn-journal .find { display: flex; align-items: center; gap: 9px; margin: 2px 0 4px; padding: 0 4px 1px; border-bottom: 1.5px solid rgba(80, 48, 18, 0.5); }
+#burn-journal .find:focus-within { border-color: var(--red); }
+#burn-journal .find svg { width: 21px; height: 21px; flex: none; }
+#burn-journal .find input { flex: 1; min-width: 0; height: auto; padding: 3px 0; font: italic 21px/1.3 "Alegreya", serif; color: var(--ink); background: none; border: 0; border-radius: 0; box-shadow: none; }
+#burn-journal .find input:focus { outline: 0; }
+#burn-journal .find input::placeholder { color: #8a6c44; opacity: 1; }
+#burn-journal .list { flex: none; margin: 0 -8px; padding: 0 8px; }
+#burn-journal .chap { height: 50px; padding: 13px 0 0; font-size: 25px; line-height: 32px; font-weight: 700; color: var(--red); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#burn-journal button.ent { display: grid; grid-template-columns: 78px 1fr auto; align-items: center; gap: 0 12px; width: 100%; height: 76px; text-align: left; }
+#burn-journal .ent .pic { width: 78px; height: 74px; }
+#burn-journal .ent img { display: block; width: 78px; height: 74px; object-fit: cover; transition: transform 0.2s; }
+#burn-journal .ent:hover img { transform: scale(1.12); }
+#burn-journal .ent span { min-width: 0; }
+#burn-journal .ent :is(strong, em) { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#burn-journal .ent strong { font-size: 23px; line-height: 1.2; font-weight: 700; }
+#burn-journal .ent:hover strong { color: var(--red); }
+#burn-journal .ent em { font-size: 17px; line-height: 1.25; color: var(--dim); }
+#burn-journal .ent i { font-style: normal; font-size: 20px; color: var(--dim); }
+#burn-journal .none { margin: 26px 0 0; text-wrap: balance; text-align: center; font-style: italic; color: var(--dim); }
+
+/* Уголки, язычки, крестик, ленточка */
+#burn-journal button.turn { position: absolute; bottom: 113px; width: 76px; height: 64px; z-index: 4; display: grid; place-items: center; color: var(--dim); }
+#burn-journal .turn svg { width: 40px; height: 22px; transition: transform 0.18s; }
+#burn-journal .turn:hover { color: var(--red); }
+#burn-journal .turn.p { left: 128px; }
+#burn-journal .turn.n { left: 1076px; }
+#burn-journal .turn.p:hover svg { transform: translateX(-5px); }
+#burn-journal .turn.n:hover svg { transform: translateX(5px); }
+#burn-journal .turn[disabled] { visibility: hidden; }
+#burn-journal .tab {
+  position: absolute; z-index: 2; left: 176px; top: 27px; height: 49px; padding: 0 24px 4px;
+  font-size: 19px; color: #3a2210; white-space: nowrap; border-radius: 7px 7px 0 0;
+  background: url("../assets/journal/paper.webp") 30% 40% / 700px;
+  box-shadow: inset 0 -13px 11px -8px rgba(50, 26, 6, 0.6), inset 0 1px 0 rgba(255, 246, 220, 0.7), 0 -2px 6px rgba(0, 0, 0, 0.45);
+  transition: height 0.16s, top 0.16s;
+}
+#burn-journal .tab:hover { top: 20px; height: 56px; }
+/* Не display: none и не ноль: появись закладка посреди первого перелистывания, лист бы запнулся */
+#burn-journal .tab.off { opacity: 0.004; }
+#burn-journal .tab.who { left: 760px; margin: 0; padding: 0 14px 4px; }
+#burn-journal .who select { width: auto; max-width: 300px; height: 100%; padding: 0 4px; font: inherit; color: inherit; background: none; border: 0; box-shadow: none; cursor: pointer; }
+#burn-journal .who option { color: #2d1a0c; background: #ead9b2; }
+#burn-journal button.x { position: absolute; right: 62px; top: 45px; width: 34px; height: 34px; z-index: 4; transition: rotate 0.2s; }
+#burn-journal .x:hover { rotate: 90deg; }
+#burn-journal .x svg { display: block; width: 100%; height: 100%; filter: drop-shadow(0 1px 0 rgba(255, 220, 140, 0.55)); }
+#burn-journal .rib { position: absolute; left: 600px; top: 60px; width: 170px; height: 800px; pointer-events: none; z-index: 7; transition: opacity 0.22s; }
+#burn-journal .rib.off { opacity: 0; }
+
+/* Лист в полёте. Тени — готовые картинки по силуэту страницы, в каждой полосе спад к краю */
+#burn-journal .leaf { position: absolute; left: 640px; top: 65px; width: 535px; height: 695px; perspective: 2500px; perspective-origin: 0% 50%; pointer-events: none; z-index: 6; }
+#burn-journal .leaf.warm { opacity: 0.01; }
+#burn-journal .leaf .s { position: absolute; top: 0; height: 695px; transform-origin: 0 50%; transform-style: preserve-3d; }
+#burn-journal .leaf .f { position: absolute; inset: 0 -1px 0 0; overflow: hidden; backface-visibility: hidden; }
+#burn-journal .leaf .f.b { transform: rotateY(180deg); inset: 0 0 0 -1px; }
+#burn-journal .leaf .f > div { position: absolute; top: 0; width: 535px; height: 695px; }
+#burn-journal .leaf .pr { background: url("../assets/journal/leaf-r.webp") 0 0 / 535px 695px no-repeat; }
+#burn-journal .leaf .pl { background: url("../assets/journal/leaf-l.webp") 0 0 / 535px 695px no-repeat; }
+#burn-journal .leaf .side { top: 10px; left: 0; }
+#burn-journal .leaf .side.L { left: 10px; }
+#burn-journal .leaf .fresh { animation: none; }
+#burn-journal .leaf .f > .sh { inset: 0; width: auto; height: auto; background-size: 535px 695px; background-repeat: no-repeat; }
+#burn-journal .leaf .r0 { background-image: url("../assets/journal/shade-r0.webp"); }
+#burn-journal .leaf .r1 { background-image: url("../assets/journal/shade-r1.webp"); }
+#burn-journal .leaf .l0 { background-image: url("../assets/journal/shade-l0.webp"); }
+#burn-journal .leaf .l1 { background-image: url("../assets/journal/shade-l1.webp"); }
+#burn-journal .cast { position: absolute; top: 75px; width: 525px; height: 675px; pointer-events: none; opacity: 0; z-index: 5; }
+#burn-journal .cast.r { left: 640px; background: linear-gradient(90deg, rgba(30, 14, 2, 0.75), rgba(30, 14, 2, 0.25) 60%, transparent); }
+#burn-journal .cast.l { left: 115px; background: linear-gradient(270deg, rgba(30, 14, 2, 0.75), rgba(30, 14, 2, 0.25) 60%, transparent); }

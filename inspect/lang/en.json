@@ -56,6 +56,12 @@
         "textKey": {
           "label": "Text key",
           "hint": "Links the zone to its texts in the GM storage."
+        },
+        "target": {
+          "label": "Attached to"
+        },
+        "states": {
+          "label": "States and checks"
         }
       }
     },
@@ -69,20 +75,10 @@
       "all": "All players",
       "chat": "Inspector and a chat entry"
     },
-    "VisibilityShort": {
-      "self": "private",
-      "all": "all",
-      "chat": "chat"
-    },
     "Repeat": {
       "remember": "Remember the result (repeat without rolling)",
       "always": "Fresh every time",
       "once": "Once, then the zone goes dark"
-    },
-    "RepeatShort": {
-      "remember": "remembers",
-      "always": "fresh",
-      "once": "once"
     },
     "BehaviorName": "🔥 Inspect",
     "Thing": "Item",
@@ -95,7 +91,6 @@
     "Error": "Inspect: error (see console)",
     "RollFlavor": "Inspect \"{title}\": {skill}",
     "Passive": "passive",
-    "PassiveShort": "pass.",
     "Roll": "roll",
     "DC": "DC",
     "OnSuccess": "Success",
@@ -116,40 +111,145 @@
         "Hint": "When a player inspects a zone, the GM gets a whisper with who, what and the result."
       }
     },
-    "ByTile": "From tile",
-    "ByPoint": "Cell at point",
-    "ToRegions": "To selected",
-    "ToRegionsHint": "Add inspection to regions selected on the Regions layer",
-    "ManagerHint": "You can also draw a zone yourself: Regions layer → any shape → behavior \"🔥 Inspect Item\".",
+    "ToRegions": "Add to selected regions",
+    "ToRegionsHint": "Select regions on the Regions layer first: the inspection is added to them",
     "NoScene": "No scene is open.",
-    "NoZones": "No inspection zones on this scene yet.",
+    "NoZones": "Nothing to inspect on this scene yet. Choose above what to add.",
     "EmptyText": "no text yet",
     "SeenHint": "How many characters have inspected it",
     "Pan": "Show on map",
     "Enable": "Enable",
     "Disable": "Disable",
-    "Reset": "Reset inspection memory",
-    "ResetAll": "Reset memory of all zones",
+    "ResetAll": "Forget all inspections on the scene",
     "ResetAllConfirm": "Forget who has inspected what on this scene? Checks will be rolled again.",
     "Delete": "Delete",
-    "DeleteRegionConfirm": "Delete region \"{name}\" together with the inspection?",
     "DeleteBehaviorConfirm": "Remove the inspection from the region? Other behaviors stay.",
-    "PickTile": "Click the item's tile (Esc to cancel)",
-    "PickPoint": "Click where to place the zone (Esc to cancel)",
-    "PickCancelled": "Selection cancelled",
-    "NoTileHere": "No tile here",
     "Migrated": "Inspect: texts of {n} zones moved from regions to hidden storage.",
     "StoreError": "Inspect: could not read or write the text file (see console).",
     "NoteHead": "{who} — \"{title}\"",
     "BrowseWarn": "\"Browse files\" permission is granted to: {users}. They can find inspection texts in the {dir} folder. Revoke it in Permission Configuration or accept this.",
     "Editor": {
-      "Item": "Item",
-      "Check": "Check",
-      "Show": "Display",
-      "Save": "Save",
-      "Saved": "Inspection saved",
-      "Open": "Inspection texts and settings",
-      "SecretHint": "Texts and the note are kept in a separate GM file and reach a player only when they inspect. They are not in the scene data."
+      "Open": "Inspection texts and settings"
+    },
+    "Title": "Inspect",
+    "Listen": "Listen",
+    "SilentFail": "Empty — the player won't know the check failed",
+    "DoorRevealed": "Secret door found: players now see its icon.",
+    "Tool": {
+      "tile": "Tile",
+      "point": "Spot",
+      "wall": "Wall",
+      "door": "Door",
+      "token": "Token"
+    },
+    "Kind": {
+      "thing": "Item",
+      "wall": "Wall",
+      "door": "Door",
+      "token": "Token"
+    },
+    "State": {
+      "token": {
+        "main": "Dead",
+        "alive": "Alive"
+      },
+      "door": {
+        "main": "Closed",
+        "locked": "Locked",
+        "open": "Open"
+      },
+      "wall": {
+        "main": "Wall",
+        "found": "Once found"
+      }
+    },
+    "Pick": {
+      "tile": "Click the item's tile (Esc to cancel)",
+      "point": "Click where to place the zone (Esc to cancel)",
+      "wall": "Click a wall (Esc to cancel)",
+      "door": "Click a door (Esc to cancel)",
+      "token": "Click a token (Esc to cancel)"
+    },
+    "PickNone": {
+      "tile": "No tile here",
+      "wall": "No wall here",
+      "door": "No door here",
+      "token": "No token here"
+    },
+    "Plain": "seen at once",
+    "Checks": "checks: {n}",
+    "SecretDoor": "secret door",
+    "WallGone": "the wall is no longer on the scene",
+    "ChooseTool": "Choose what to inspect on the left: a tile, a spot, a wall, a door or a token.",
+    "NoTitle": "Untitled",
+    "Segment": "Segment",
+    "SegmentHint": "Add one more wall segment to the zone. Clicking a segment again removes it.",
+    "Intro": "Seen at once",
+    "EmptyMain": "What is seen without a check. Empty with a single check — the click rolls right away.",
+    "EmptyDoor": "Empty — same as the closed door",
+    "EmptyFound": "Empty — same as the wall",
+    "EmptyDead": "Empty with no checks — the dead token can't be inspected",
+    "EmptyAlive": "Empty with no checks — the living token can't be inspected",
+    "ChecksHead": "Checks",
+    "AddCheck": "Check",
+    "DropCheck": "Remove check",
+    "ModeRoll": "Roll",
+    "ModePassive": "Passive",
+    "Reveal": "Reveal the secret door on success",
+    "RevealHint": "Players will see the door icon. Until then only the GM sees it.",
+    "NoSecretDoor": "To hide a door here, make the segment a secret door in the wall settings.",
+    "Note": "GM note",
+    "NoteHint": "Hidden from players. Pops up for the GM when someone inspects.",
+    "Sees": "Shown to",
+    "SeesWho": {
+      "self": "the inspector",
+      "all": "the whole party",
+      "chat": "the inspector and chat"
+    },
+    "Again": "Repeat",
+    "AgainHow": {
+      "remember": "remembers the result",
+      "always": "fresh every time",
+      "once": "once"
+    },
+    "Stays": "Plaque",
+    "UntilClosed": "until closed",
+    "Seconds": "{n} s",
+    "NoSound": "Remove sound",
+    "Rich": "Images and formatting",
+    "Done": "Done",
+    "Preview": "What the player sees",
+    "Mode": {
+      "first": "At once",
+      "success": "Success",
+      "fail": "Failure"
+    },
+    "NotAlive": "The token can't be inspected while it is alive.",
+    "NotDead": "The dead token can't be inspected.",
+    "Forget": "Forget inspections",
+    "ForgetHint": "Everyone inspects this for the first time again, with new rolls",
+    "Forgotten": "\"{title}\": inspections forgotten",
+    "DeleteZoneConfirm": "Delete the inspection \"{name}\" together with its texts?",
+    "Picture": "Picture",
+    "OpenPicture": "Open full size",
+    "Glint": "Glint for the observant",
+    "GlintHint": "The object glints for those who come close and are observant enough",
+    "GlintFrom": "Passive Perception from",
+    "GlintNear": "Within",
+    "Journal": {
+      "Name": "Journal of finds",
+      "Title": "Finds",
+      "Contents": "Contents",
+      "Find": "Search…",
+      "NotFound": "Nothing found.",
+      "Empty": "Empty for now. What you inspect is written here.",
+      "NoPlace": "No place",
+      "Back": "Back",
+      "Next": "Next",
+      "Close": "Close",
+      "Whose": "Whose journal",
+      "NoJournals": "No journals yet: the players have not inspected anything.",
+      "NoGM": "The GM is not online, so the journal cannot be opened."
     }
   }
 }

@@ -57,8 +57,8 @@ function row({ id, img, name, sub, kind = "", cls = "", qty = 1, faces = [] }) {
 
 const CORNER = '<svg class="blp-corner" viewBox="0 0 54 54" fill="none" stroke="#a8875a" stroke-width="1.2" aria-hidden="true"><path d="M1 54V14C1 6 6 1 14 1H54"/><path d="M7 54V22C7 13 13 7 22 7H54" opacity=".5"/><circle cx="14" cy="14" r="2.2" fill="#a8875a"/></svg>';
 
-/** Внутренность окна. face — картинка тела (камень и тень показывают её в шапке). */
-export function body(v, look = "hide", face = "") {
+/** Внутренность окна. face — картинка тела (камень и тень показывают её в шапке), see — тело можно осмотреть. */
+export function body(v, look = "hide", face = "", see = false) {
   const list = look !== "hide";
   const draw = list ? row : cell;
   const cells = [];
@@ -72,6 +72,8 @@ export function body(v, look = "hide", face = "") {
   const roll = v.check && !v.check.tried
     ? `<button type="button" class="blp-btn ${cells.length ? "" : "go"}" data-act="roll">${esc(LF(v.harvest ? "HarvestBtn" : "SearchBtn", { skill }))}</button>` : "";
   const all = cells.length ? `<button type="button" class="blp-btn go" data-act="all">${esc(L("TakeAll"))}</button>` : "";
+  const seek = see ? `<button type="button" class="blp-btn" data-act="look"><i class="fa-solid fa-magnifying-glass" inert></i> ${esc(L("Inspect"))}</button>` : "";
+  const foot = all || roll || seek ? `<div class="blp-foot">${all}${roll}${seek}</div>` : "";
   if (list) return `${look === "stone" ? CORNER.repeat(4) : ""}<button type="button" class="blp-close" aria-label="${esc(L("Close"))}">×</button>
     <div class="blp-head">${face ? `<span class="blp-face"><img src="${esc(face)}" alt=""></span>` : ""}
       <div><div class="blp-title" data-tooltip="${esc(L("DragTip"))}">${esc(v.name)}</div>
@@ -79,14 +81,20 @@ export function body(v, look = "hide", face = "") {
     <div class="blp-note" role="status"></div>
     ${cells.length ? `<div class="blp-grid blp-list">${cells.join("")}</div>`
       : `<div class="blp-empty">${esc(L(v.harvest && roll ? "HarvestReady" : "NothingSeen"))}</div>`}
-    ${all || roll ? `<div class="blp-foot">${all}${roll}</div>` : ""}`;
+    ${foot}`;
   return `<button type="button" class="blp-close" aria-label="${esc(L("Close"))}">×</button>
     <div class="blp-title" data-tooltip="${esc(L("DragTip"))}">${esc(v.name)}</div>
     <div class="blp-note" role="status"></div>
     ${cells.length ? `<div class="blp-grid n${Math.min(3, cells.length)}">${cells.join("")}</div>`
       : `<div class="blp-empty">${esc(L(v.harvest && roll ? "HarvestReady" : "NothingSeen"))}</div>`}
-    ${all || roll ? `<div class="blp-foot">${all}${roll}</div>` : ""}`;
+    ${foot}`;
 }
+
+/** Зона «Осмотра предметов» на этом теле, если игроку есть что смотреть. */
+const zoneOf = (view) => {
+  const td = canvas.tokens?.get(view.bodyId)?.document;
+  return td ? game.burnCinema.inspect?.zoneOf(td) ?? null : null;
+};
 
 /** Лицо тела: видео в <img> не показать, тогда картинка актёра. */
 export function faceOf(td) {
@@ -130,7 +138,10 @@ export function openPanel(view, actions, token, onClose) {
       if (!btn || btn.disabled || !cur) return;
       if (item) { btn.disabled = true; actions.take(cur.view, item.dataset.item); }
       else if (act.dataset.act === "all") { btn.disabled = true; actions.take(cur.view, "all"); }
-      else {
+      else if (act.dataset.act === "look") {
+        const zone = zoneOf(cur.view);
+        if (zone) game.burnCinema.inspect.inspectZone(zone, { event: ev }).catch((e) => console.error("burn-cinema | добыча", e));
+      } else {
         btn.disabled = true; // снова включится, если игрок закрыл окно броска
         Promise.resolve(actions.roll(cur.view, ev)).catch((e) => console.error("burn-cinema | добыча", e))
           .finally(() => { btn.disabled = false; });
@@ -156,7 +167,7 @@ export function openPanel(view, actions, token, onClose) {
   cur.el.classList.remove(...LOOKS.map((k) => `look-${k}`));
   cur.el.classList.add(`look-${look}`);
   const top = same ? cur.el.querySelector(".blp-grid")?.scrollTop : 0;
-  cur.el.innerHTML = body(view, look, faceOf((token ?? canvas.tokens?.get(view.bodyId))?.document));
+  cur.el.innerHTML = body(view, look, faceOf((token ?? canvas.tokens?.get(view.bodyId))?.document), !!zoneOf(view));
   if (top) { const g = cur.el.querySelector(".blp-grid"); if (g) g.scrollTop = top; }
   if (same) moveTo(cur.el, cur.el.offsetLeft, cur.el.offsetTop);
   else {

@@ -27,6 +27,7 @@
     "BrokenSuffix": "(damaged)",
     "TakeTip": "Take",
     "TakeAll": "Take all",
+    "Inspect": "Inspect",
     "Split": "split evenly",
     "SearchBtn": "Search: {skill}",
     "HarvestBtn": "Harvest: {skill}",

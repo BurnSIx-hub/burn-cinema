@@ -13,7 +13,7 @@
   position: fixed;
   inset: 0;
   pointer-events: none;
-  z-index: 70; /* над холстом, под окнами приложений */
+  z-index: 80; /* над холстом и окном добычи, под окнами приложений */
 }
 
 /* Подпись предмета при наведении */
@@ -117,6 +117,47 @@
 .burn-inspect-plaque .bip-text p:last-child { margin-bottom: 0; }
 .burn-inspect-plaque .bip-text { padding-right: 10px; }
 .burn-inspect-plaque.fail .bip-text { font-style: italic; color: #4a3a2a; }
+/* Картинка в тексте: щелчок открывает её крупно */
+.burn-inspect-plaque .burn-pic, .bim-stage .burn-inspect-plaque img {
+  display: block;
+  max-width: 100%;
+  max-height: min(260px, 40vh);
+  margin: 8px auto 2px;
+  border: 0;
+  object-fit: contain;
+  filter: drop-shadow(0 3px 6px rgba(60, 35, 10, 0.45));
+}
+.burn-inspect-plaque .burn-pic { cursor: zoom-in; transition: transform 0.18s ease-out; }
+.burn-inspect-plaque .burn-pic:hover { transform: scale(1.025); }
+.burn-inspect-plaque .burn-pic.ink { filter: none; }
+.burn-pic:focus-visible { outline: 2px solid #8a5a22; outline-offset: 3px; }
+.burn-inspect-zoom {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-index-tooltip, 9999) - 10);
+  display: grid;
+  place-items: center;
+  background: rgba(8, 6, 12, 0.8);
+  opacity: 0;
+  transition: opacity 0.2s;
+  cursor: zoom-out;
+}
+.burn-inspect-zoom.open { opacity: 1; }
+.burn-inspect-zoom img {
+  max-width: 88vw;
+  max-height: 90vh;
+  border: 0;
+  transform: scale(0.93);
+  transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.3, 1);
+  filter: drop-shadow(0 16px 38px #000);
+}
+.burn-inspect-zoom.open img { transform: none; }
+.burn-inspect-zoom.ink img { padding: 4vh; border-radius: 6px; background: linear-gradient(180deg, #f1e2bf, #e6d0a1); }
+
+/* Блик для внимательных */
+.burn-inspect-glint { position: absolute; left: 0; top: 0; pointer-events: none; }
+.burn-inspect-glint svg { display: block; overflow: visible; }
+
 .burn-inspect-plaque .bip-foot {
   margin-top: 8px;
   font-size: 13px;
@@ -126,6 +167,43 @@
 }
 .burn-inspect-plaque.notice { min-width: 0; padding: 10px 26px 10px 18px; }
 .burn-inspect-plaque .bip-notice { font-style: italic; color: #4a3a2a; }
+
+/* Итог проверки под «Видно сразу» и кнопки оставшихся проверок */
+.burn-inspect-plaque .bip-got { margin-top: 9px; padding-left: 11px; border-left: 3px solid #a8793a; }
+.burn-inspect-plaque .bip-got small { display: block; font-size: 13px; font-style: italic; color: #7b5c34; }
+.burn-inspect-plaque .bip-got p { margin: 0 0 0.4em; }
+.burn-inspect-plaque .bip-got p:last-child { margin-bottom: 0; }
+.burn-inspect-plaque .bip-got.no { border-color: rgba(138, 106, 58, 0.35); font-style: italic; color: #5c4a36; }
+.burn-inspect-plaque .bip-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 11px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(138, 106, 58, 0.4);
+}
+.burn-inspect-plaque .bip-title + .bip-acts { margin-top: 0; padding-top: 4px; border-top: 0; }
+.burn-inspect-plaque .bip-acts button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  width: auto;
+  height: 30px;
+  min-height: 0;
+  margin: 0;
+  padding: 0 12px;
+  font-family: inherit;
+  font-size: 16px;
+  color: #3a2610;
+  background: rgba(255, 250, 235, 0.55);
+  border: 1px solid #8a6a3a;
+  border-radius: 4px;
+  box-shadow: none;
+  cursor: pointer;
+}
+.burn-inspect-plaque .bip-acts button:hover { background: rgba(255, 250, 235, 0.98); border-color: #5f431c; }
+.burn-inspect-plaque .bip-acts button:disabled { opacity: 0.55; cursor: default; }
+.burn-inspect-plaque .bip-acts i { margin: 0; font-size: 12px; color: #8a5a22; }
 
 /* ГМ: предпросмотр всех текстов */
 .burn-inspect-plaque.gm { max-width: min(480px, 85vw); }
@@ -151,6 +229,7 @@
   border-left: 3px solid rgba(90, 60, 120, 0.5);
 }
 .burn-inspect-plaque .bip-gm-note p { margin: 0; }
+.burn-inspect-plaque.gm { min-width: min(330px, calc(100vw - 16px)); }
 .burn-inspect-plaque .bip-gm-actions {
   display: flex;
   gap: 6px;
@@ -159,6 +238,7 @@
 .burn-inspect-plaque .bip-gm-actions button {
   flex: 1;
   height: 28px;
+  white-space: nowrap;
   font-family: inherit;
   font-size: 14px;
   color: #2e2114;
@@ -171,38 +251,8 @@
 
 /* Чат */
 .burn-inspect-chat .bic-title { font-weight: 700; margin-bottom: 4px; }
+.burn-inspect-chat .bic-head { margin-top: 6px; font-size: 0.9em; font-style: italic; opacity: 0.8; }
 .burn-inspect-chat .bic-foot { margin-top: 4px; font-size: 0.9em; font-style: italic; opacity: 0.8; }
-
-/* Окно ГМа */
-.burn-inspect-manager .window-content { display: flex; flex-direction: column; gap: 8px; }
-.burn-inspect-manager .bim-tools { display: flex; gap: 6px; }
-.burn-inspect-manager .bim-tools button { flex: 1; white-space: nowrap; }
-.burn-inspect-manager .bim-hint { margin: 0; font-size: 12px; opacity: 0.75; }
-.burn-inspect-manager .bim-empty { margin: 12px 0; text-align: center; opacity: 0.7; }
-.burn-inspect-manager .bim-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; }
-.burn-inspect-manager .bim-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--color-border-light-2, rgba(255, 255, 255, 0.1));
-}
-.burn-inspect-manager .bim-row.off { opacity: 0.5; }
-.burn-inspect-manager .bim-main { flex: 1; min-width: 0; }
-.burn-inspect-manager .bim-title { font-weight: 700; }
-.burn-inspect-manager .bim-snippet { font-size: 12px; opacity: 0.8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.burn-inspect-manager .bim-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
-.burn-inspect-manager .bim-badges span {
-  font-size: 11px;
-  padding: 0 5px;
-  border-radius: 3px;
-  background: rgba(243, 199, 107, 0.15);
-  border: 1px solid rgba(243, 199, 107, 0.35);
-}
-.burn-inspect-manager .bim-badges span.seen { background: rgba(120, 200, 140, 0.15); border-color: rgba(120, 200, 140, 0.4); }
-.burn-inspect-manager .bim-actions { display: flex; gap: 8px; font-size: 14px; }
-.burn-inspect-manager .bim-actions a { cursor: pointer; }
-.burn-inspect-manager .bim-foot { display: flex; justify-content: flex-end; }
 
 /* Заметка ГМа при осмотре — только на экране ГМа */
 .burn-inspect-gmnotes {
@@ -230,22 +280,81 @@
 .burn-inspect-gmnote .bign-head { font-weight: 700; margin: 0 18px 4px 0; }
 .burn-inspect-gmnote .bign-body p { margin: 0 0 0.3em; }
 
-/* Редактор зоны */
-.burn-inspect-editor .window-content { overflow-y: auto; }
-.burn-inspect-editor .bie-hint { margin: 0 0 6px; font-size: 12px; opacity: 0.8; }
-.burn-inspect-editor fieldset.bie-gm { border-color: rgba(170, 130, 220, 0.6); }
-.burn-inspect-editor prose-mirror { min-height: 110px; }
-.burn-inspect-editor .form-footer { margin-top: 8px; }
 .burn-inspect-open-editor { width: 100%; margin-bottom: 8px; }
-.burn-inspect-manager .bim-warn {
-  margin: 0;
-  padding: 6px 8px;
-  font-size: 12px;
-  background: rgba(220, 120, 40, 0.15);
-  border: 1px solid rgba(220, 120, 40, 0.5);
-  border-radius: 4px;
-}
 
 /* Длинный текст прокручивается: хвостик и крестик — вне прокрутки */
 .burn-inspect-plaque .bip-body { max-height: calc(100vh - 70px); overflow-y: auto; }
 .burn-inspect-gmnote .bign-body { max-height: 50vh; overflow-y: auto; }
+
+/* ─── Окно ГМа. Цвета, кнопки, вкладки и строки списка — общие с окном Нарратора (.ntr-…) ─── */
+.bim-away { opacity: 0 !important; pointer-events: none !important; }
+.bim .ntr-side { width: 268px; }
+.bim .ntr-edit { width: auto; flex: 1; min-width: 0; }
+.bim .ntr-view { flex: none; width: 430px; overflow: hidden; }
+.bim .ntr-fields { gap: 12px; }
+
+.bim-add { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; padding: 10px; border-bottom: 1px solid var(--ntr-line); }
+.bim .bim-add button { display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 0; padding: 8px 0 6px; border: 1px solid var(--ntr-line); color: var(--ntr-dim); font-size: 12px; }
+.bim .bim-add button:hover { border-color: var(--ntr-dim); color: var(--ntr-text); }
+.bim .bim-add i { font-size: 16px; color: var(--ntr-gold2); }
+
+.bim-thumb { position: relative; flex: none; width: 78px; height: 50px; border-radius: 3px; outline: 1px solid var(--ntr-line); overflow: hidden; background: #2a2734; }
+.bim-kind { position: absolute; left: 3px; bottom: 3px; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 3px; background: rgba(15, 14, 21, .88); color: var(--ntr-gold2); font-size: 10px; }
+.bim-map { position: absolute; inset: 0; overflow: hidden; }
+.bim-map > * { position: absolute; max-width: none; border: 0; }
+.bim-map > div { inset: 0; }
+.bim-map > svg { left: 0; top: 0; }
+.bim-map path { fill: rgba(243, 199, 107, .13); stroke: #ffe2a0; stroke-width: 2; }
+.bim-thumb path { stroke-width: 1.5; }
+.bim .ntr-row em { flex: none; display: flex; gap: 4px; align-items: center; color: #9fd0a8; font: 12px "Signika", sans-serif; }
+.bim-off .bim-thumb, .bim-off b { opacity: .45; }
+.bim .ntr-row small { white-space: normal; }
+.bim-acts { position: absolute; top: 3px; right: 3px; display: none; border-radius: 4px; background: var(--ntr-row2); }
+.ntr-row:is(:hover, :focus-within) .bim-acts { display: flex; }
+.bim .bim-acts button { width: 24px; height: 24px; display: grid; place-items: center; color: var(--ntr-dim); }
+.bim .bim-acts button:hover { color: var(--ntr-text); }
+.bim-warn { margin: 8px 4px; padding: 7px 9px; font-size: 12px; border: 1px solid rgba(220, 120, 40, .5); border-radius: 4px; background: rgba(220, 120, 40, .15); }
+
+.bim-top { display: flex; gap: 10px; align-items: flex-end; } .bim-top > .ntr-f { flex: 1; }
+.bim .ntr-tabs { margin: 0 -14px; padding: 0 14px; } .bim .ntr-tabs button { flex: none; height: 34px; padding: 0 13px; }
+.bim .ntr-tabs .bim-none { font-style: italic; opacity: .75; }
+.bim-field { position: relative; }
+.bim-text { min-height: 54px; max-height: 260px; overflow-y: auto; padding: 8px 60px 8px 10px; background: var(--ntr-field); border: 1px solid var(--ntr-line); border-radius: 4px; color: var(--ntr-text); font: 17px/1.35 "Alegreya", serif; outline: none; cursor: text; user-select: text; overflow-wrap: anywhere; }
+.bim-text:focus { border-color: var(--ntr-gold); }
+.bim-text:empty::before { content: attr(data-ph); color: #7d7791; pointer-events: none; }
+.bim-text p { margin: 0 0 .35em; } .bim-text p:last-child { margin: 0; } .bim-text img { display: block; max-width: 100%; max-height: 92px; padding: 4px; border: 0; border-radius: 3px; background: #dcc79c; }
+.bim-field.small .bim-text { min-height: 35px; padding-top: 6px; padding-bottom: 6px; font-size: 16px; }
+.bim-tools { position: absolute; top: 4px; right: 4px; display: flex; gap: 2px; background: var(--ntr-field); opacity: 0; }
+.bim .bim-tools button { width: 24px; height: 24px; display: grid; place-items: center; color: var(--ntr-dim); }
+.bim-field:is(:hover, :focus-within) .bim-tools { opacity: 1; } .bim .bim-tools button:hover { color: var(--ntr-gold2); }
+
+.bim-sect { display: flex; align-items: center; gap: 6px; color: var(--ntr-dim); font-size: 12px; margin-bottom: -5px; } .bim-sect > span { flex: 1; }
+.bim .bim-sect .ntr-btn { height: 26px; padding: 0 9px; color: var(--ntr-text); font-size: 13px; }
+.bim-check { position: relative; display: flex; flex-direction: column; gap: 7px; padding: 9px 10px 10px; border: 1px solid var(--ntr-line); border-radius: 5px; background: var(--ntr-row); }
+.bim-checkhead { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding-right: 26px; } .bim-checkhead b { display: flex; align-items: center; gap: 7px; font-weight: 400; color: var(--ntr-gold2); white-space: nowrap; }
+.bim .bim-checkhead select { width: auto; flex: none; max-width: 100%; }
+.bim-checkhead label { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--ntr-dim); } .bim .bim-checkhead input { width: 46px; padding: 0 4px; text-align: center; }
+.bim .bim-checkhead .ntr-x, .bim .bim-more .ntr-x { opacity: 1; } .bim .bim-checkhead .ntr-x { position: absolute; top: 13px; right: 7px; }
+.bim-results { display: grid; grid-template-columns: max-content 1fr; gap: 6px 10px; color: var(--ntr-dim); font-size: 12px; } .bim-results > span { padding-top: 9px; }
+.bim-switch { display: flex; align-items: flex-start; gap: 9px; margin: 0; cursor: pointer; } .bim-switch small { display: block; color: var(--ntr-dim); font-size: 12px; }
+.bim .bim-switch input { flex: none; margin: 1px 0 0; }
+.bim-glint > div { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 8px 0 0 25px; } .bim-glint > div label { display: flex; align-items: center; gap: 7px; margin: 0; color: var(--ntr-dim); white-space: nowrap; }
+.bim .bim-glint input[type="number"] { width: 50px; padding: 0 4px; text-align: center; }
+.bim .bim-hint { margin: 0; color: var(--ntr-dim); font-size: 12px; }
+.bim-note { padding: 8px 10px 10px; border: 1px solid rgba(170, 130, 220, .45); border-radius: 4px; background: rgba(90, 60, 130, .18); } .bim-note > span { display: block; margin-bottom: 5px; color: #b79fe0; font-size: 12px; }
+.bim-note .bim-text { background: rgba(15, 14, 21, .45); border-color: rgba(170, 130, 220, .3); }
+.bim-more { display: flex; flex-wrap: wrap; align-items: center; gap: 9px 16px; margin: 2px -14px 0; padding: 12px 14px 0; border-top: 1px solid var(--ntr-line); }
+.bim-more > * { display: flex; align-items: center; gap: 7px; margin: 0; color: var(--ntr-dim); white-space: nowrap; } .bim .bim-more select { width: auto; } .bim .bim-more input { width: 58px; text-align: center; }
+.bim .bim-more .ntr-btn { color: var(--ntr-text); }
+
+.bim-stage { position: relative; flex: 1; min-height: 0; overflow: hidden auto; border-radius: 4px; outline: 1px solid var(--ntr-line); background: #2a2734; scrollbar-width: thin; }
+.bim-stage .burn-inspect-plaque { position: relative; width: auto; max-width: none; margin: 0 22px 18px; transition: none; }
+.bim-stage .burn-inspect-plaque .bip-body { max-height: none; }
+.bim-stage > p { position: relative; margin: 250px 22px 0; padding: 10px; text-align: center; background: rgba(15, 14, 21, .8); border-radius: 4px; color: var(--ntr-dim); }
+.bim-foot { display: flex; gap: 8px; } .bim-foot .ntr-btn { flex: 1; }
+.dialog-content .bim-rich { height: 340px; }
+
+/* Узкое окно: предпросмотр уступает место полям */
+.burn-inspect-manager .window-content { container-type: inline-size; }
+@container (max-width: 1080px) { .bim .ntr-view { width: 330px; } .bim .ntr-side { width: 220px; } .bim .bim-add button { font-size: 11px; } }
+@container (max-width: 860px) { .bim .ntr-view { display: none; } }

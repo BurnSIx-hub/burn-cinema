@@ -57,6 +57,12 @@ const CARDS = [
     run: () => game.burnCinema?.openInspect?.()
   },
   {
+    id: "journal",
+    title: "Дневник находок",
+    icon: "fa-solid fa-book-open",
+    run: () => game.burnCinema?.openJournal?.()
+  },
+  {
     id: "loot",
     title: "Добыча",
     playerTitle: "Вид окна добычи",

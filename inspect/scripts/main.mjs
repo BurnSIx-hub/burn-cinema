@@ -1,9 +1,10 @@
 /**
- * 🔥 Осмотр предметов — квестовый осмотр предметов на карте.
+ * 🔥 Осмотр предметов — квестовый осмотр предметов, стен, дверей и тел.
  *
- * Зона осмотра — регион с поведением «burn-cinema.inspect». Игрок наводит
- * курсор на зону: курсор становится лупой, контур подсвечивается. По клику
- * над зоной появляется пергаментная плашка с текстом ГМа.
+ * Зона осмотра — регион с поведением «burn-cinema.inspect», в том числе у
+ * стены, двери и токена (targets.mjs). Игрок наводит курсор на зону: курсор
+ * становится лупой, контур подсвечивается. По клику над зоной появляется
+ * пергаментная плашка: сперва «Видно сразу», под ним кнопки проверок.
  *
  * Тексты зоны (text, textFail, gmNote) в регионе НЕ лежат: они в файле
  * хранилища у ГМа (store.mjs), в регионе только system.textKey. Сервер
@@ -11,25 +12,33 @@
  * игроку только в момент осмотра и только адресату.
  *
  * Поток клика у игрока:
- *   клиент игрока: хит-тест по форме региона → дистанция → (бросок навыка) →
- *   сокет «inspect.request» только активному ГМу → ГМ (по id отправителя от
- *   сервера): дистанция, «один раз», итог, память, отчёт → сокет
- *   «inspect.show» с recipients только адресатам → плашка над зоной.
+ *   клиент игрока: хит-тест по форме региона → дистанция → (бросок навыка:
+ *   сразу или по кнопке в плашке) → сокет «inspect.request» только активному
+ *   ГМу → ГМ (по id отправителя от сервера): дистанция, состояние предмета,
+ *   «один раз», итог, память, отчёт → сокет «inspect.show» с recipients
+ *   только адресатам → плашка над зоной.
  * Без ГМа в игре осмотр невозможен: игрок видит объяснение.
  *
  * Формат данных для внешних инструментов (Картограф) — inspect/FORMAT.md.
  */
 
 import {
-  MODULE_ID, BEHAVIOR_TYPE, FLAG_SEEN, VISIBILITY, REPEAT, CHECK, OUTCOME, DEFAULTS,
-  normalizeSystem, memoryKey, planInspection, resolveOutcome, textFor, targetsFor,
-  distToPolygons, pxToUnits, inRange, placePlaque
+  MODULE_ID, BEHAVIOR_TYPE, FLAG_SEEN, VISIBILITY, REPEAT, CHECK, OUTCOME, TARGET, ACT, DEFAULTS,
+  normalizeSystem, memoryKey, statesOf, secretFor, seenState, rememberedOf, planInspection, resolveCheck,
+  composeView, memoryUpdate, targetsFor, isBlank, distToPolygons, pxToUnits, inRange, placePlaque
 } from "./logic.mjs";
-import { openInspectManager } from "./manager.mjs";
+import { openInspectManager, openInspectEditor } from "./manager.mjs";
+import { nameOf, checkerOf, sameLevel, regionPolys, zoneSeen } from "./zones.mjs";
 import { claimSkillRoll } from "../../scripts/roll-check.mjs";
 import { loadStore, getSecret } from "./store.mjs";
-import { openInspectEditor } from "./editor.mjs";
 import { migrateLegacyTexts } from "./migrate.mjs";
+import { currentState, targetVisible, tokenOf, wallsOf, isSecretDoor, registerTargetHooks } from "./targets.mjs";
+import { plaqueHtml, viewData, withoutSecrets, skillLabel, checkLabel, enrich } from "./plaque.mjs";
+import { dressPictures } from "./pictures.mjs";
+import { findParts } from "./finds.mjs";
+import { recordFind, sketchOf, journalError } from "./journal-store.mjs";
+import { openJournal, onJournalSocket } from "./journal.mjs";
+import { registerGlint, noteLooked, forgetLooked, makeGlint } from "./glint.mjs";
 
 const SOCKET = `module.${MODULE_ID}`;
 const L = (k) => game.i18n.localize(`BURNINSPECT.${k}`);
@@ -43,11 +52,6 @@ function skillChoices() {
   const out = {};
   for (const [k, v] of Object.entries(skills)) out[k] = game.i18n.localize(v.label ?? k);
   return out;
-}
-
-function skillLabel(key) {
-  const v = globalThis.CONFIG?.DND5E?.skills?.[key];
-  return v ? game.i18n.localize(v.label) : key;
 }
 
 function defineBehaviorType() {
@@ -68,7 +72,22 @@ function defineBehaviorType() {
         range: new fields.NumberField({ required: true, nullable: false, min: 0, initial: DEFAULTS.range }),
         repeat: new fields.StringField({ required: true, initial: DEFAULTS.repeat, choices: choices(REPEAT, "Repeat") }),
         sound: new fields.FilePathField({ required: false, blank: true, categories: ["AUDIO"], initial: DEFAULTS.sound }),
-        duration: new fields.NumberField({ required: true, nullable: false, min: 0, initial: DEFAULTS.duration })
+        duration: new fields.NumberField({ required: true, nullable: false, min: 0, initial: DEFAULTS.duration }),
+        target: new fields.SchemaField({
+          kind: new fields.StringField({ required: true, blank: true, initial: TARGET.NONE, choices: Object.values(TARGET) }),
+          walls: new fields.ArrayField(new fields.StringField({ required: true, blank: false }))
+        }),
+        states: new fields.ArrayField(new fields.SchemaField({
+          id: new fields.StringField({ required: true, blank: false }),
+          intro: new fields.BooleanField(),
+          checks: new fields.ArrayField(new fields.SchemaField({
+            id: new fields.StringField({ required: true, blank: false }),
+            act: new fields.StringField({ required: true, initial: ACT.LOOK, choices: Object.values(ACT) }),
+            skill: new fields.StringField({ required: true, initial: DEFAULTS.skill }),
+            mode: new fields.StringField({ required: true, initial: CHECK.ROLL, choices: [CHECK.ROLL, CHECK.PASSIVE] }),
+            dc: new fields.NumberField({ required: true, nullable: false, integer: true, min: 0, max: 40, initial: DEFAULTS.dc })
+          }))
+        }))
       };
     }
 
@@ -93,19 +112,6 @@ function listZones(scene = canvas?.scene) {
   return out;
 }
 
-function zoneSeen(behavior, key) {
-  return behavior.getFlag(MODULE_ID, FLAG_SEEN)?.[key] ?? null;
-}
-
-/** Кто проверяет навык: у группы и повозки навыков нет — за них персонаж игрока. */
-const checkerOf = (actor, user) => [actor, user.character].find((a) => a?.system?.skills) ?? actor ?? user.character ?? null;
-
-/** Этажи v14: зона другого этажа токену недоступна. */
-function sameLevel(region, tokenDoc) {
-  const lvl = tokenDoc ? (tokenDoc._source?.level ?? tokenDoc.level ?? null) : null;
-  return !lvl || region.includedInLevel(lvl);
-}
-
 /** Токен, которым игрок осматривает: выделенный, иначе свой персонаж, иначе ближайший свой. */
 function pickToken(point) {
   const own = (t) => t.document.isOwner && t.actor;
@@ -125,10 +131,6 @@ function keyFor(token) {
   return memoryKey({ actorId, tokenId: token?.id, userId: game.user.id });
 }
 
-function regionPolys(region) {
-  return (region.polygons ?? []).map((p) => ({ points: p.points, isPositive: p.isPositive }));
-}
-
 function distanceUnits(region, point) {
   if (region.polygonTree?.testPoint?.(point)) return 0;
   const px = distToPolygons(point.x, point.y, regionPolys(region));
@@ -142,17 +144,25 @@ function regionCenter(region) {
   return b ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : { x: 0, y: 0 };
 }
 
-/** Видит ли игрок точку (туман, зрение). ГМу — всегда. */
-function pointVisible(point) {
+/**
+ * Видит ли игрок точку зоны (туман, зрение). ГМу — всегда. Токен видно целиком
+ * или никак, это проверил targetVisible. У стены дальняя от игрока половина
+ * полосы всегда вне зрения, поэтому смотрим и рядом с точкой.
+ */
+function pointVisible(point, zone) {
   if (game.user.isGM || !point || !canvas.visibility?.tokenVision) return true;
-  return canvas.visibility.testVisibility?.(point, { tolerance: 2 }) !== false;
+  const { kind } = normalizeSystem(zone.behavior.system).target;
+  if (kind === TARGET.TOKEN) return true;
+  const tolerance = kind === TARGET.NONE ? 2 : canvas.dimensions.size * 0.2 + 2;
+  return canvas.visibility.testVisibility?.(point, { tolerance }) !== false;
 }
 
-/** Доступна ли зона этому пользователю сейчас: «один раз» уже не погасил её. */
+/** Доступна ли зона этому пользователю сейчас: есть что смотреть и «один раз» её не погасил. */
 function zoneOpen(zone, point) {
   if (game.user.isGM) return true;
+  if (!targetVisible(zone.behavior)) return false;
   const tok = pickToken(point ?? regionCenter(zone.region));
-  return planInspection(zone.behavior.system, zoneSeen(zone.behavior, keyFor(tok))).allowed;
+  return planInspection(zone.behavior.system, currentState(zone.behavior), zoneSeen(zone.behavior, keyFor(tok))).allowed;
 }
 
 /** Зона под точкой сцены. Этаж, «один раз», видимость; вложенные — побеждает меньшая. */
@@ -165,27 +175,55 @@ function hitTest(point) {
     const area = z.region.area ?? Infinity;
     if (!best || area < best.area) best = { ...z, area };
   }
-  if (!best || !pointVisible(point)) return null;
+  if (!best || !pointVisible(point, best)) return null;
   return best;
 }
 
+const asZone = (z) => ({ ...z, area: z.region.area ?? Infinity });
+
+/** Зона токена или двери, доступная сейчас; null — её нет. */
+function zoneOfTarget(doc, point = null) {
+  const z = doc && listZones().find(({ behavior: b }) =>
+    (doc.documentName === "Token" ? tokenOf(b) === doc : wallsOf(b).includes(doc)));
+  return z && zoneOpen(z, point) ? asZone(z) : null;
+}
+
 /**
- * Зона по региону или поведению (документ или объект холста) — для
- * внешних хит-тестов, например луча по модели в 3D. Те же правила, что у
+ * Зона под курсором. Токен, дверь и заметка забирают щелчок себе, но у чужого
+ * токена своя зона: сам по себе щелчок по нему игроку ничего не даёт. Тело с
+ * добычей открывает «Добыча», осмотр там — кнопкой в её окне.
+ */
+function zoneUnder(point, ev) {
+  if (!eligible(ev)) return null;
+  const tok = canvas.tokens.hover;
+  if (tok) {
+    if (game.user.isGM || tok.document.isOwner || game.burnCinema.loot?.bodyAt?.(point)) return null;
+    return zoneOfTarget(tok.document, point);
+  }
+  return canvas.walls?.hover || canvas.notes?.hover ? null : hitTest(point);
+}
+
+/**
+ * Зона по региону, поведению, токену или стене (документ или объект холста) —
+ * для внешних хит-тестов, например луча по модели в 3D. Те же правила, что у
  * hitTest, кроме формы: включена, на текущем этаже, не погашена «один раз»;
  * видимость проверяется, только если дана point.
  */
 function zoneOf(target, { point = null } = {}) {
   const doc = target?.document ?? target;
   if (!doc) return null;
+  if (doc.documentName === "Token" || doc.documentName === "Wall") {
+    const z = zoneOfTarget(doc, point);
+    return z && (!point || pointVisible(point, z)) ? z : null;
+  }
   let behavior = null;
   if (doc.documentName === "RegionBehavior") behavior = doc;
   else if (doc.documentName === "Region") behavior = doc.behaviors.find((b) => b.type === BEHAVIOR_TYPE && !b.disabled) ?? null;
   if (!behavior || behavior.type !== BEHAVIOR_TYPE || behavior.disabled) return null;
   const z = listZones().find((x) => x.behavior.id === behavior.id && x.region.id === behavior.parent?.id);
   if (!z || !zoneOpen(z, point)) return null;
-  if (point && !pointVisible(point)) return null;
-  return { ...z, area: z.region.area ?? Infinity };
+  if (point && !pointVisible(point, z)) return null;
+  return asZone(z);
 }
 
 /* ═════════════════════════════ Наведение ══════════════════════════════════ */
@@ -194,7 +232,9 @@ const ui_ = {
   hover: null, gfx: null, pulse: 0, label: null, down: null, plaque: null,
   plaqueSeq: 0,    // номер последней запрошенной плашки: устаревшую не показывать
   hoverEl: null,   // элемент, на котором сейчас висит класс курсора-лупы
-  anchorFn: null   // внешний расчёт якоря плашки (3D); null — по 2D-холсту
+  anchorFn: null,  // внешний расчёт якоря плашки (3D); null — по 2D-холсту
+  glints: new Set(), // искры, которые сейчас играют
+  token: null      // чем осматривали последний раз: им же бросят кнопки плашки
 };
 
 function overlayRoot() {
@@ -211,8 +251,6 @@ function eligible(ev) {
   if (!canvas?.ready || !canvas.scene) return false;
   if (canvas.activeLayer !== canvas.tokens) return false;
   if (ev && ev.buttons && ev.type === "pointermove") return false;
-  // Под курсором токен, дверь или заметка — щелчок достанется им
-  if (canvas.tokens.hover || canvas.walls?.hover || canvas.notes?.hover) return false;
   // Игрок ставит область заклинания или призванное существо, ГМ выбирает место зоны
   if (canvas.regions?._placementContext || canvas.tokens._placementContext) return false;
   if (canvas.app.view.classList.contains("burn-inspect-picking")) return false;
@@ -333,42 +371,45 @@ function onTick() {
     positionLabel();
   }
   if (ui_.plaque) positionPlaque();
+  for (const g of ui_.glints) positionGlint(g);
 }
 
 function onPointerMove(ev) {
   // Ядро шлёт холсту и свои события движения, когда мышь над окном или чатом
   if (!ev.isTrusted && document.elementFromPoint(ev.clientX, ev.clientY) !== canvas.app.view) return;
-  if (!eligible(ev)) return setHover(null);
-  const p = canvas.canvasCoordinatesFromClient({ x: ev.clientX, y: ev.clientY });
-  setHover(hitTest(p));
+  setHover(canvas?.ready ? zoneUnder(canvas.canvasCoordinatesFromClient({ x: ev.clientX, y: ev.clientY }), ev) : null);
 }
+
+/** Правая кнопка по значку двери: левая её открывает, а места вокруг значка бывает мало. */
+const doorZone = () => (game.user.isGM || !eligible() ? null : zoneOfTarget(canvas.walls?.hover?.document));
 
 /**
  * Слушаем окно на захвате — раньше холста: ядро на этом же нажатии снимает
  * выделение с токена (если так настроено) и ставит область заклинания.
  */
 function onPointerDown(ev) {
-  if (ev.button !== 0 || ev.target !== canvas?.app?.view) return;
+  if ((ev.button !== 0 && ev.button !== 2) || ev.target !== canvas?.app?.view) return;
   const p = canvas.ready ? canvas.canvasCoordinatesFromClient({ x: ev.clientX, y: ev.clientY }) : null;
-  const hit = eligible() ? hitTest(p) : null;
-  ui_.down = { x: ev.clientX, y: ev.clientY, t: performance.now(), hit, token: hit ? pickToken(p) : null };
-  // Клик мимо плашки и мимо её зоны закрывает плашку.
-  if (ui_.plaque && hit?.behavior.id !== ui_.plaque.behaviorId) closePlaque();
+  const hit = !p ? null : ev.button === 2 ? doorZone() : zoneUnder(p);
+  ui_.down = { x: ev.clientX, y: ev.clientY, t: performance.now(), hit, button: ev.button, token: hit ? pickToken(p) : null };
+  // Клик мимо плашки и мимо её зоны закрывает плашку. Правой кнопкой двигают карту.
+  if (ev.button === 0 && ui_.plaque && hit?.behavior.id !== ui_.plaque.behaviorId) closePlaque();
 }
 
 function onPointerUp(ev) {
   const d = ui_.down;
   ui_.down = null;
-  if (!d || ev.button !== 0 || !d.hit) return;
+  if (!d || ev.button !== d.button || !d.hit) return;
   if (Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > 6 || performance.now() - d.t > 700) return;
-  if (!eligible()) return;
   const p = canvas.canvasCoordinatesFromClient({ x: ev.clientX, y: ev.clientY });
-  const hit = hitTest(p);
+  const hit = d.button === 2 ? doorZone() : zoneUnder(p);
   if (!hit || hit.behavior.id !== d.hit.behavior.id) return;
-  inspect(hit, p, ev, d.token).catch((err) => {
-    console.error(`${MODULE_ID} | осмотр упал`, err);
-    ui.notifications.error(L("Error"));
-  });
+  inspect(hit, p, ev, d.token).catch(onFail);
+}
+
+function onFail(err) {
+  console.error(`${MODULE_ID} | осмотр упал`, err);
+  ui.notifications.error(L("Error"));
 }
 
 function attachCanvas() {
@@ -385,18 +426,20 @@ function attachCanvas() {
 
 const busy = new Set(); // зоны, осмотр которых ещё идёт: двойной щелчок бросил бы дважды
 
-async function inspect(zone, point, ev, token = pickToken(point)) {
+async function inspect(zone, point, ev, token = pickToken(point), checkId = null) {
   if (game.user.isGM) return showPlaque(gmPreview(zone));
   const id = zone.behavior.uuid;
   if (busy.has(id)) return;
   busy.add(id);
-  try { await inspectAsPlayer(zone, ev, token); }
+  try { await inspectAsPlayer(zone, ev, token, checkId); }
   finally { setTimeout(() => busy.delete(id), 600); }
 }
 
-async function inspectAsPlayer(zone, ev, token) {
+/** checkId — проверка, выбранная кнопкой в плашке; null — щелчок по самому предмету. */
+async function inspectAsPlayer(zone, ev, token, checkId) {
   const { region, behavior } = zone;
   const sys = normalizeSystem(behavior.system);
+  ui_.token = token;
 
   if (!sameLevel(region, token?.document)) return showNotice(zone, L("TooFar"));
   if (sys.range) {
@@ -407,18 +450,20 @@ async function inspectAsPlayer(zone, ev, token) {
 
   if (!game.users.activeGM) return showNotice(zone, L("NoGM"));
 
-  const key = keyFor(token);
-  const plan = planInspection(sys, zoneSeen(behavior, key));
+  const state = currentState(behavior);
+  const plan = planInspection(sys, state, zoneSeen(behavior, keyFor(token)));
   if (!plan.allowed) return;
 
+  // Пока плашка висела, дверь могли открыть: её прежней проверки уже нет — покажем, что есть
+  const check = checkId ? state.checks.find((c) => c.id === checkId) ?? null : plan.roll;
   let total = null;
-  if (plan.needRoll) {
+  if (check) {
     const actor = checkerOf(token?.actor, game.user);
     if (!actor?.system?.skills || !actor.rollSkill) return showNotice(zone, L("NeedToken"));
     const rolls = await actor.rollSkill(
-      { skill: sys.skill, event: ev },
+      { skill: check.skill, event: ev },
       {},
-      { data: { flavor: LF("RollFlavor", { skill: skillLabel(sys.skill), title: sys.title || L("Thing") }) } }
+      { data: { flavor: LF("RollFlavor", { skill: skillLabel(check.skill), title: publicName(sys) }) } }
     );
     const roll = Array.isArray(rolls) ? rolls[0] : rolls;
     if (!roll) return; // игрок закрыл окно броска
@@ -429,6 +474,7 @@ async function inspectAsPlayer(zone, ev, token) {
     type: "inspect.request",
     behaviorUuid: behavior.uuid,
     tokenId: token?.id ?? null,
+    check: check?.id ?? null,
     total
   };
 
@@ -438,28 +484,32 @@ async function inspectAsPlayer(zone, ev, token) {
   game.socket.emit(SOCKET, req, { recipients: [gm.id] });
 }
 
-/** Пакет для плашки у ГМа: все тексты сразу. */
+/** Пакет для плашки у ГМа: все тексты нынешнего состояния сразу. */
 function gmPreview({ region, behavior }) {
   const sys = normalizeSystem(behavior.system);
   const sec = getSecret(sys.textKey);
+  const state = currentState(behavior) ?? statesOf(sys)[0];
+  const texts = secretFor(sys, sec, state.id);
+  const empty = `<em>${L("EmptyText")}</em>`;
   const parts = [];
-  if (sys.checkMode !== CHECK.NONE) {
-    const how = sys.checkMode === CHECK.PASSIVE ? L("Passive") : L("Roll");
-    parts.push({ cls: "bip-gm-check", html: `${skillLabel(sys.skill)} · ${how} · ${L("DC")} ${sys.dc}` });
+  if (!isBlank(texts.text) || !state.checks.length) parts.push({ cls: "bip-text", html: texts.text || empty });
+  for (const c of state.checks) {
+    const t = texts.checks[c.id] ?? {};
+    const how = c.mode === CHECK.PASSIVE ? L("Passive") : L("Roll");
+    const what = c.act === ACT.LISTEN ? `${L("Listen")} · ${skillLabel(c.skill)}` : skillLabel(c.skill);
+    parts.push({ cls: "bip-gm-check", html: `${what} · ${how} · ${L("DC")} ${c.dc}` });
     parts.push({ cls: "bip-gm-label", html: L("OnSuccess") });
-    parts.push({ cls: "bip-text", html: sec.text || `<em>${L("EmptyText")}</em>` });
+    parts.push({ cls: "bip-text", html: t.ok || empty });
     parts.push({ cls: "bip-gm-label", html: L("OnFail") });
-    parts.push({ cls: "bip-text", html: sec.textFail || L("DefaultFail") });
-  } else {
-    parts.push({ cls: "bip-text", html: sec.text || `<em>${L("EmptyText")}</em>` });
+    parts.push({ cls: "bip-text", html: t.fail || (c.mode === CHECK.PASSIVE ? L("SilentFail") : L("DefaultFail")) });
   }
-  if (sec.gmNote.trim()) {
+  if (!isBlank(sec.gmNote)) {
     parts.push({ cls: "bip-gm-label", html: L("GmOnly") });
     parts.push({ cls: "bip-gm-note", html: sec.gmNote });
   }
   return {
     sceneId: region.parent.id, regionId: region.id, behaviorId: behavior.id,
-    title: sys.title, parts, gm: true, duration: 0, sound: ""
+    title: sys.title, parts, gm: true, stateId: state.id, duration: 0, sound: ""
   };
 }
 
@@ -486,6 +536,9 @@ function resolveRequest(req, senderId) {
   if (req.tokenId && !tokenDoc) return null;
   if (tokenDoc && !tokenDoc.testUserPermission(user, "OWNER")) return null;
   if (!user.viewedScene && !tokenDoc) return null;
+  // Что с предметом, решает ГМ: у игрока дверь могла ещё не успеть открыться
+  const state = currentState(behavior);
+  if (!state || (sys.target.kind === TARGET.TOKEN && (tokenOf(behavior)?.hidden ?? true))) return null;
   if (!sameLevel(region, tokenDoc)) return { deny: "TooFar", user, scene, region, behavior };
   const actor = checkerOf(tokenDoc?.actor, user);
 
@@ -502,48 +555,44 @@ function resolveRequest(req, senderId) {
 
   const key = memoryKey({ actorId: actor?.id, tokenId: tokenDoc?.id, userId: user.id });
   const seen = zoneSeen(behavior, key);
-  const plan = planInspection(sys, seen);
-  if (!plan.allowed) return null;
+  if (!planInspection(sys, state, seen).allowed) return null;
 
-  const passive = actor?.system?.skills?.[sys.skill]?.passive;
   const total = Number.isFinite(Number(req.total)) ? Number(req.total) : null;
-  const outcome = plan.reuse ?? resolveOutcome(sys, { total, passive });
-  const secret = getSecret(sys.textKey);
-  const html = withoutSecrets(textFor(secret, outcome, L("DefaultFail")));
-
-  let checkLine = "";
-  if (sys.checkMode !== CHECK.NONE) {
-    checkLine = `${skillLabel(sys.skill)} · ${outcome === OUTCOME.SUCCESS ? L("Success") : L("Failure")}`;
+  const remembered = rememberedOf(sys, state, seen);
+  const check = state.checks.find((c) => c.id === req.check && c.mode === CHECK.ROLL) ?? null;
+  const valueOf = (c) => (c.mode === CHECK.PASSIVE ? actor?.system?.skills?.[c.skill]?.passive : total);
+  const fresh = {}; // итоги этого осмотра: сам бросок и пассивные проверки
+  for (const c of state.checks) {
+    if (!remembered[c.id] && (c === check || c.mode === CHECK.PASSIVE)) fresh[c.id] = resolveCheck(c, valueOf(c) ?? null);
   }
+  const outcomes = { ...remembered, ...fresh };
+  const secret = getSecret(sys.textKey);
+  const texts = secretFor(sys, secret, state.id);
+
+  const view = composeView(state, texts, outcomes);
+  const show = {
+    sceneId: scene.id, regionId: region.id, behaviorId: behavior.id,
+    title: sys.title, stateId: state.id, check: check?.id ?? null,
+    ...viewData(view),
+    sound: sys.sound, duration: sys.duration
+  };
 
   const active = game.users.filter((u) => u.active && !u.isGM).map((u) => u.id);
   const { users, chat } = targetsFor(sys, user.id, active);
 
-  const show = {
-    sceneId: scene.id, regionId: region.id, behaviorId: behavior.id,
-    title: sys.title,
-    parts: [{ cls: "bip-text", html }],
-    foot: checkLine,
-    outcome, sound: sys.sound, duration: sys.duration
+  let memory = null;
+  if (sys.repeat !== REPEAT.ALWAYS && (Object.keys(fresh).length || !seenState(seen, state.id))) {
+    memory = {};
+    for (const [k, v] of Object.entries({ u: user.id, t: Date.now(), ...memoryUpdate(state.id, fresh) })) {
+      memory[`flags.${MODULE_ID}.${FLAG_SEEN}.${key}.${k}`] = v;
+    }
+  }
+
+  return {
+    show, view, users, chat, memory, behavior, sys, state, secret, user, tokenDoc, actor, total, key,
+    check, needRoll: !!check && check.id in fresh, outcomes, fresh, valueOf,
+    reveal: texts.reveal && Object.values(fresh).includes(OUTCOME.SUCCESS)
   };
-
-  const memory = (sys.repeat !== REPEAT.ALWAYS && !plan.reuse)
-    ? { [`flags.${MODULE_ID}.${FLAG_SEEN}.${key}`]: { o: outcome, u: user.id, t: Date.now() } }
-    : null;
-
-  return { show, users, chat, memory, behavior, sys, secret, user, tokenDoc, actor, outcome, total, plan, key };
-}
-
-/**
- * Нераскрытые блоки «Секрет» игроку не уходят: в чате ядро показало бы их
- * владельцу токена, от чьего имени сообщение.
- */
-function withoutSecrets(html) {
-  if (!html.includes("secret")) return html;
-  const d = document.createElement("div");
-  d.innerHTML = html;
-  d.querySelectorAll("section.secret:not(.revealed)").forEach((s) => s.remove());
-  return d.innerHTML;
 }
 
 const handling = new Set(); // осмотры в работе: зона и кто смотрит
@@ -565,8 +614,8 @@ async function handleRequest(req, senderId) {
 
 async function answerRequest(res) {
   // Итог броска из пакета — только если такой бросок есть в чате.
-  if (!res.deny && res.plan.needRoll && !(await claimSkillRoll({
-    userId: res.user.id, actorId: res.actor?.id, skill: res.sys.skill, total: res.total
+  if (!res.deny && res.needRoll && !(await claimSkillRoll({
+    userId: res.user.id, actorId: res.actor?.id, skill: res.check.skill, total: res.total
   }))) {
     ui.notifications.warn(LF("GmRollMissing", { who: res.actor?.name ?? res.user.name, total: res.total ?? "—" }));
     res.deny = "RollMissing";
@@ -582,35 +631,48 @@ async function answerRequest(res) {
     game.socket.emit(SOCKET, { type: "inspect.show", data: notice }, { recipients: [res.user.id] });
     return;
   }
-  const { show, users, chat, memory, behavior, sys, secret, user, tokenDoc, actor, outcome } = res;
+  const { show, users, chat, memory, behavior, sys, state, secret, user, tokenDoc, actor, check, outcomes, fresh } = res;
+  noteLooked(behavior, res.key);
+  const esc = foundry.utils.escapeHTML;
 
   // Текст уходит только адресатам: сервер шлёт пакет лишь их сокетам.
-  if (users.length) game.socket.emit(SOCKET, { type: "inspect.show", data: show }, { recipients: users });
+  // Кнопки проверок — только тому, кто осматривает.
+  game.socket.emit(SOCKET, { type: "inspect.show", data: show }, { recipients: [user.id] });
+  const others = users.filter((id) => id !== user.id);
+  if (others.length && show.parts.length) {
+    game.socket.emit(SOCKET, { type: "inspect.show", data: { ...show, acts: [] } }, { recipients: others });
+  }
 
+  noteInJournals(behavior, users, findParts(state.id, res.view.parts, withoutSecrets), tokenDoc).catch(journalError);
   if (memory) await behavior.update(memory);
+  if (res.reveal) await revealDoors(behavior);
 
   const who = tokenDoc?.name ?? actor?.name ?? user.name;
-  if (chat) {
-    const body = await enrich(show.parts[0].html);
+  // По кнопке в чат идёт только её итог: остальное там уже есть
+  const said = check ? show.parts.filter((p) => p.id === check.id) : show.parts;
+  if (chat && said.length) {
+    const body = [];
+    for (const p of said) body.push(`${p.head ? `<div class="bic-head">${esc(p.head)}</div>` : ""}${await enrich(p.html)}`);
     await ChatMessage.create({
       speaker: tokenDoc ? ChatMessage.getSpeaker({ token: tokenDoc }) : { alias: who },
-      content: `<div class="burn-inspect-chat"><div class="bic-title"><i class="fa-solid fa-magnifying-glass"></i> ${foundry.utils.escapeHTML(sys.title || L("Thing"))}</div>${body}${show.foot ? `<div class="bic-foot">${show.foot}</div>` : ""}</div>`
+      content: `<div class="burn-inspect-chat"><div class="bic-title"><i class="fa-solid fa-magnifying-glass"></i> ${esc(publicName(sys))}</div>${body.join("")}${show.foot ? `<div class="bic-foot">${esc(show.foot)}</div>` : ""}</div>`
     });
   }
 
   // Заметка ГМа — только локально у ГМа: шёпот в чате хранится в мире и
   // уходит всем клиентам, прячет его лишь интерфейс.
-  if (secret.gmNote.trim()) showGmNote(behavior.id, who, sys, secret.gmNote);
+  if (!isBlank(secret.gmNote)) showGmNote(behavior, who, secret.gmNote);
 
   if (game.settings.get(MODULE_ID, "inspectGmReport")) {
     const lines = [
-      `<div class="bic-title"><i class="fa-solid fa-magnifying-glass"></i> ${LF("ReportHead", { who: foundry.utils.escapeHTML(who), user: foundry.utils.escapeHTML(user.name), title: foundry.utils.escapeHTML(sys.title || L("Thing")) })}</div>`
+      `<div class="bic-title"><i class="fa-solid fa-magnifying-glass"></i> ${LF("ReportHead", { who: esc(who), user: esc(user.name), title: esc(sys.title || behavior.parent.name.replace("🔍 ", "")) })}</div>`
     ];
-    if (sys.checkMode !== CHECK.NONE) {
-      const val = sys.checkMode === CHECK.PASSIVE ? actor?.system?.skills?.[sys.skill]?.passive : res.total;
-      const res2 = outcome === OUTCOME.SUCCESS ? L("Success") : L("Failure");
-      lines.push(`<div>${skillLabel(sys.skill)}: ${res.plan?.reuse ? L("Remembered") : (val ?? "—")} / ${L("DC")} ${sys.dc} — <b>${res2}</b></div>`);
+    for (const c of state.checks) {
+      if (!outcomes[c.id] || (check && c !== check)) continue;
+      const val = c.id in fresh ? res.valueOf(c) ?? "—" : L("Remembered");
+      lines.push(`<div>${esc(checkLabel(c))}: ${val} / ${L("DC")} ${c.dc} — <b>${outcomes[c.id] === OUTCOME.SUCCESS ? L("Success") : L("Failure")}</b></div>`);
     }
+    if (res.reveal) lines.push(`<div>${L("DoorRevealed")}</div>`);
     await ChatMessage.create({
       whisper: game.users.filter((u) => u.isGM).map((u) => u.id),
       speaker: { alias: "🔥 Осмотр" },
@@ -619,23 +681,34 @@ async function answerRequest(res) {
   }
 }
 
-/* ═════════════════════════════ Плашка ═════════════════════════════════════ */
+/** Увиденное — в дневники тех, кто сейчас на этой сцене: остальным плашку не показали. */
+async function noteInJournals(behavior, users, parts, tokenDoc = null) {
+  const scene = behavior.parent.parent;
+  const saw = users.filter((id) => [null, undefined, scene.id].includes(game.users.get(id)?.viewedScene));
+  await recordFind(saw, {
+    id: `${scene.id}.${behavior.id}`, sceneId: scene.id, scene: scene.navName || scene.name,
+    title: publicName(normalizeSystem(behavior.system)), t: Date.now(), parts, sketch: sketchOf(behavior, tokenDoc?._source.level)
+  });
+}
 
-async function enrich(html) {
-  try {
-    return await foundry.applications.ux.TextEditor.implementation.enrichHTML(html ?? "", { secrets: game.user.isGM });
-  } catch {
-    return html ?? "";
+/** Тайная дверь нашлась: у игроков появляется её значок. */
+async function revealDoors(behavior) {
+  const doors = wallsOf(behavior).filter(isSecretDoor);
+  if (doors.length) {
+    await behavior.parent.parent.updateEmbeddedDocuments("Wall", doors.map((w) => ({ _id: w.id, door: CONST.WALL_DOOR_TYPES.DOOR })));
   }
 }
+
+/* ═════════════════════════════ Плашка ═════════════════════════════════════ */
 
 function displayShow(data) {
   if (!canvas?.scene || canvas.scene.id !== data.sceneId) return;
   if (data.i18n) {
     data = { ...data, parts: (data.parts ?? []).map((p) => ({ ...p, html: foundry.utils.escapeHTML(L(String(p.html))) })) };
   }
+  const more = addsTo(data);
   showPlaque(data);
-  if (data.sound) foundry.audio.AudioHelper.play({ src: data.sound, volume: 0.8, autoplay: true, loop: false }, false);
+  if (data.sound && !more) foundry.audio.AudioHelper.play({ src: data.sound, volume: 0.8, autoplay: true, loop: false }, false);
 }
 
 function closePlaque() {
@@ -656,52 +729,68 @@ function showNotice(zone, text) {
   });
 }
 
+/** Итог проверки дописывается в открытую плашку той же зоны, а не открывает её заново. */
+const addsTo = (data) => !!data.check && !!ui_.plaque && !ui_.plaque.data.notice && !ui_.plaque.data.gm
+  && ui_.plaque.behaviorId === data.behaviorId && ui_.plaque.data.stateId === data.stateId;
+
+/** «Каждый раз заново»: ГМ прежних итогов не помнит, они есть только в самой плашке. */
+function joinShow(old, data) {
+  const keep = old.parts.filter((p) => p.head && !data.parts.some((x) => x.id === p.id));
+  if (!keep.length) return data;
+  const have = new Set(keep.map((p) => p.id));
+  return { ...data, parts: [...data.parts.filter((p) => p.id === "intro"), ...keep, ...data.parts.filter((p) => p.id !== "intro")],
+    acts: (data.acts ?? []).filter((a) => !have.has(a.id)) };
+}
+
 async function showPlaque(data) {
-  closePlaque();
-  const seq = ui_.plaqueSeq;
+  const open = addsTo(data) ? ui_.plaque : null;
+  if (open) data = joinShow(open.data, data);
+  else closePlaque();
+  const seq = ++ui_.plaqueSeq;
   const region = canvas.scene?.regions.get(data.regionId);
   if (!region) return;
-
-  const el = document.createElement("div");
-  el.className = "burn-inspect-plaque";
-  if (data.outcome === OUTCOME.FAIL) el.classList.add("fail");
-  if (data.gm) el.classList.add("gm");
-  if (data.notice) el.classList.add("notice");
-
-  const body = [];
-  if (data.title) body.push(`<div class="bip-title">${foundry.utils.escapeHTML(data.title)}</div>`);
-  for (const part of data.parts ?? []) {
-    const raw = part.cls === "bip-notice" || part.cls === "bip-gm-check" || part.cls === "bip-gm-label";
-    const html = raw ? part.html : await enrich(part.html);
-    body.push(`<div class="${part.cls}">${html}</div>`);
-  }
+  const html = await plaqueHtml(data);
   // Пока текст готовился, открыли другую плашку или сменили сцену
   if (seq !== ui_.plaqueSeq || canvas.scene?.id !== data.sceneId) return;
-  if (data.foot) body.push(`<div class="bip-foot">${foundry.utils.escapeHTML(data.foot)}</div>`);
-  if (data.gm) {
-    body.push(`<div class="bip-gm-actions">
-      <button type="button" data-act="all"><i class="fa-solid fa-users"></i> ${L("ShowAll")}</button>
-      <button type="button" data-act="edit"><i class="fa-solid fa-pen"></i> ${L("Edit")}</button>
-    </div>`);
-  }
-  el.innerHTML = `<button type="button" class="bip-close" aria-label="${L("Close")}">×</button>
-    <div class="bip-body">${body.join("")}</div><div class="bip-tail"></div>`;
 
+  const el = open?.el ?? document.createElement("div");
+  el.classList.add("burn-inspect-plaque");
+  el.classList.toggle("fail", data.outcome === OUTCOME.FAIL);
+  el.classList.toggle("gm", !!data.gm);
+  el.classList.toggle("notice", !!data.notice);
+  el.innerHTML = html;
+  dressPictures(el);
   el.querySelector(".bip-close").addEventListener("click", closePlaque);
-  el.addEventListener("pointerdown", (e) => e.stopPropagation());
   el.querySelector('[data-act="all"]')?.addEventListener("click", () => gmShowAll(data));
   el.querySelector('[data-act="edit"]')?.addEventListener("click", () => {
     const b = region.behaviors.get(data.behaviorId);
     if (b) openInspectEditor(b);
   });
+  for (const b of el.querySelectorAll("[data-check]")) b.addEventListener("click", (ev) => onCheck(data, b, ev));
 
-  overlayRoot().appendChild(el);
-  ui_.plaque = { el, regionId: data.regionId, behaviorId: data.behaviorId, timer: null };
+  if (open) clearTimeout(open.timer);
+  else {
+    el.addEventListener("pointerdown", (e) => e.stopPropagation());
+    overlayRoot().appendChild(el);
+  }
+  ui_.plaque = { el, regionId: data.regionId, behaviorId: data.behaviorId, data, timer: null };
   positionPlaque();
   void el.offsetWidth; // принудительная раскладка: переход сработает и без rAF
   el.classList.add("open");
   if (ui_.label && ui_.hover?.behavior.id === data.behaviorId) ui_.label.hidden = true;
-  if (data.duration > 0) ui_.plaque.timer = setTimeout(closePlaque, data.duration * 1000);
+  // С кнопками плашка ждёт игрока, сама не закрывается
+  if (data.duration > 0 && !data.acts?.length) ui_.plaque.timer = setTimeout(closePlaque, data.duration * 1000);
+}
+
+/** Кнопка проверки в плашке: бросает тот же токен, которым осматривали. */
+function onCheck(data, button, ev) {
+  const region = canvas.scene?.regions.get(data.regionId);
+  const behavior = region?.behaviors.get(data.behaviorId);
+  if (!behavior) return closePlaque();
+  const token = ui_.token && !ui_.token.destroyed ? ui_.token : pickToken(regionCenter(region));
+  button.disabled = true; // включится, если окно броска закрыли или ответ не пришёл
+  inspect({ region, behavior }, null, ev, token, data.acts.find((a) => a.id === button.dataset.check)?.id)
+    .catch(onFail).finally(() => setTimeout(() => { button.disabled = false; }, 700));
 }
 
 function positionPlaque() {
@@ -727,23 +816,34 @@ function positionPlaque() {
 
 /** ГМ показывает текст зоны всем игрокам (как успех/обычный текст). */
 function gmShowAll(preview) {
-  const region = canvas.scene?.regions.get(preview.regionId);
-  const behavior = region?.behaviors.get(preview.behaviorId);
+  const behavior = canvas.scene?.regions.get(preview.regionId)?.behaviors.get(preview.behaviorId);
   if (!behavior) return;
   const sys = normalizeSystem(behavior.system);
-  const show = {
-    sceneId: preview.sceneId, regionId: preview.regionId, behaviorId: preview.behaviorId,
-    title: sys.title, parts: [{ cls: "bip-text", html: withoutSecrets(textFor(getSecret(sys.textKey), OUTCOME.PLAIN, L("DefaultFail"))) }],
-    outcome: OUTCOME.PLAIN, sound: sys.sound, duration: sys.duration
-  };
+  const state = statesOf(sys).find((x) => x.id === preview.stateId) ?? statesOf(sys)[0];
+  const all = Object.fromEntries(state.checks.map((c) => [c.id, OUTCOME.SUCCESS]));
+  sendToAll(behavior, state.id, composeView(state, secretFor(sys, getSecret(sys.textKey), state.id), all));
+}
+
+/** Имя для игроков: имя региона может быть подсказкой Мастеру, его не показываем. */
+const publicName = ({ title, target }) => title || L([TARGET.WALL, TARGET.DOOR].includes(target.kind) ? `Kind.${target.kind}` : "Thing");
+
+/** Плашка всем игрокам — без подписей «успех» и без кнопок. view — из composeView. */
+export function sendToAll(behavior, stateId, view) {
+  const sys = normalizeSystem(behavior.system);
   const users = game.users.filter((u) => u.active && !u.isGM).map((u) => u.id);
   if (!users.length) return ui.notifications.warn(L("NoPlayersOnline"));
+  const show = {
+    sceneId: behavior.parent.parent.id, regionId: behavior.parent.id, behaviorId: behavior.id, title: sys.title,
+    parts: viewData(view).parts.map(({ id, html }) => ({ id, cls: "bip-text", html })),
+    outcome: OUTCOME.PLAIN, sound: sys.sound, duration: sys.duration
+  };
   game.socket.emit(SOCKET, { type: "inspect.show", data: show }, { recipients: users });
-  ui.notifications.info(LF("ShownAll", { title: sys.title || L("Thing") }));
+  noteInJournals(behavior, users, findParts(stateId, view.parts, withoutSecrets, true)).catch(journalError);
+  ui.notifications.info(LF("ShownAll", { title: nameOf(behavior) }));
 }
 
 /** Заметка ГМа при осмотре — карточка только на экране ГМа, в мир не пишется. */
-async function showGmNote(behaviorId, who, sys, note) {
+async function showGmNote(behavior, who, note) {
   const root = overlayRoot();
   let stack = root.querySelector(".burn-inspect-gmnotes");
   if (!stack) {
@@ -753,14 +853,64 @@ async function showGmNote(behaviorId, who, sys, note) {
   }
   const el = document.createElement("div");
   el.className = "burn-inspect-gmnote";
-  el.dataset.behavior = behaviorId;
+  el.dataset.behavior = behavior.id;
   el.innerHTML = `<button type="button" class="bip-close" aria-label="${L("Close")}">×</button>
-    <div class="bign-head"><i class="fa-solid fa-user-secret"></i> ${foundry.utils.escapeHTML(LF("NoteHead", { who, title: sys.title || L("Thing") }))}</div>
+    <div class="bign-head"><i class="fa-solid fa-user-secret"></i> ${foundry.utils.escapeHTML(LF("NoteHead", { who, title: nameOf(behavior) }))}</div>
     <div class="bign-body">${await enrich(note)}</div>`;
   el.querySelector(".bip-close").addEventListener("click", () => el.remove());
-  stack.querySelector(`[data-behavior="${behaviorId}"]`)?.remove(); // та же зона — свежая вместо прежней
+  stack.querySelector(`[data-behavior="${behavior.id}"]`)?.remove(); // та же зона — свежая вместо прежней
   stack.appendChild(el);
   setTimeout(() => el.remove(), 30000);
+}
+
+/* ═════════════════════════════ Блик ═══════════════════════════════════════ */
+
+const waiting = new Map(); // зоны, рядом с которыми стоят, но которых ещё не видно: uuid → зона
+
+/** ГМ сообщил: предмет рядом с персонажем блестит (или персонаж отошёл). */
+async function onGlint({ behaviorUuid, tokenId, on, near }) {
+  waiting.delete(behaviorUuid);
+  const behavior = on && typeof behaviorUuid === "string" ? fromUuidSync(behaviorUuid) : null;
+  const region = behavior?.parent;
+  if (!canvas.ready || !region || region.parent !== canvas.scene) return;
+  waiting.set(behaviorUuid, { region, behavior });
+  await canvas.tokens.get(tokenId)?.movementAnimationPromise;
+  tryGlints();
+  if (!near) waiting.delete(behaviorUuid); // прошёл мимо
+}
+
+/** Блеснуть всем, что ждёт и уже видно. */
+function tryGlints() {
+  for (const [uuid, zone] of waiting) {
+    if (!fromUuidSync(uuid)) { waiting.delete(uuid); continue; } // зону успели удалить
+    if (!targetVisible(zone.behavior) || !pointVisible(regionCenter(zone.region), zone)) continue;
+    waiting.delete(uuid);
+    playGlint(zone.region);
+  }
+}
+
+function glintBox(region) {
+  const a = anchorsFor(region);
+  if (!a) return null;
+  const h = Math.abs(a.bottom.y - a.top.y), b = region.bounds;
+  return { x: a.top.x, y: Math.min(a.top.y, a.bottom.y), h, w: b.height ? (h * b.width) / b.height : h };
+}
+
+function playGlint(region) {
+  const box = glintBox(region);
+  if (!box) return;
+  const cell = canvas.dimensions.size * canvas.stage.scale.x;
+  const g = { region, ...makeGlint(box.w, box.h, Math.min(1.5, Math.max(0.55, cell / 110))) };
+  ui_.glints.add(g);
+  overlayRoot().append(g.el);
+  positionGlint(g);
+  g.play().then(() => { ui_.glints.delete(g); g.el.remove(); });
+}
+
+function positionGlint({ region, el }) {
+  const box = glintBox(region);
+  el.style.visibility = box ? "" : "hidden";
+  if (box) el.style.transform = `translate(${box.x - box.w / 2}px, ${box.y}px)`;
 }
 
 /* ═════════════════════════════ Сокет и хуки ═══════════════════════════════ */
@@ -783,10 +933,18 @@ function onSocket(msg, senderId) {
     if (!from?.isGM) return; // показ присылает только ГМ
     return displayShow(msg.data);
   }
+  if (msg.type.startsWith("inspect.journal")) return onJournalSocket(msg, senderId);
+  if (msg.type === "inspect.glint") {
+    if (game.users.get(senderId)?.isGM) onGlint(msg).catch((e) => console.error(`${MODULE_ID} | осмотр: блик`, e));
+    return;
+  }
+  if (msg.type === "inspect.forget") {
+    if (game.users.get(senderId)?.isGM) msg.uuids?.forEach?.(forgetLooked);
+    return;
+  }
   if (msg.type === "inspect.storeChanged" && game.user.isGM) {
     return void loadStore({ force: true }).then(() => {
-      const list = foundry.applications.instances.get("burn-inspect-manager");
-      if (list?.rendered) list.render();
+      foundry.applications.instances.get("burn-inspect-manager")?.refresh();
     }).catch((e) => console.error(`${MODULE_ID} | осмотр: хранилище`, e));
   }
 }
@@ -796,21 +954,21 @@ function onSocket(msg, senderId) {
  * Описан в inspect/API.md. Версия интерфейса — apiVersion.
  */
 function publicApi() {
-  const asZone = (z) => (z?.region && z?.behavior ? z : null);
+  const given = (z) => (z?.region && z?.behavior ? z : null);
   return {
     /** Зона под точкой сцены {x, y} или null (правила hitTest). */
     zoneAt: (point) => hitTest(point),
-    /** Зона по региону/поведению или null (включена, этаж, «один раз», видимость при point). */
+    /** Зона по региону, поведению, токену или стене, либо null (включена, этаж, «один раз», видимость при point). */
     zoneOf: (target, opts) => zoneOf(target, opts),
     /** То же, что щелчок: предпросмотр ГМа или дальность, бросок, запрос ГМу. */
     inspectZone: async (zone, { point = null, event = null } = {}) => {
-      const z = asZone(zone) ? zoneOf(zone.behavior, { point }) : null;
+      const z = given(zone) ? zoneOf(zone.behavior, { point }) : null;
       if (!z) return false;
       await inspect(z, point ?? regionCenter(z.region), event ?? new PointerEvent("pointerup"));
       return true;
     },
     /** Задать зону под курсором снаружи; класс лупы вешается на element. */
-    hover: (zone, { element = null } = {}) => setHover(asZone(zone), element),
+    hover: (zone, { element = null } = {}) => setHover(given(zone), element),
     /** fn(region) → {top:{x,y}, bottom:{x,y}} в пикселях экрана; null — снова 2D. */
     setAnchor: (fn) => {
       ui_.anchorFn = typeof fn === "function" ? fn : null;
@@ -833,6 +991,10 @@ export async function resetInspectMemory(behavior) {
   // Все зоны сцены: и выключенные, и других этажей
   const list = behavior ? [behavior] : canvas.scene.regions.contents.flatMap((r) => r.behaviors.filter((b) => b.type === BEHAVIOR_TYPE));
   const del = foundry.data.operators.ForcedDeletion.create();
+  // За бликом следит активный ГМ, а забыть мог попросить другой
+  const uuids = list.map((b) => b.uuid), gms = game.users.filter((u) => u.isGM && u.active && !u.isSelf).map((u) => u.id);
+  uuids.forEach(forgetLooked);
+  if (gms.length) game.socket.emit(SOCKET, { type: "inspect.forget", uuids }, { recipients: gms });
   for (const b of list) if (b.getFlag(MODULE_ID, FLAG_SEEN)) await b.update({ [`flags.${MODULE_ID}.${FLAG_SEEN}`]: del });
 }
 
@@ -857,13 +1019,17 @@ Hooks.once("setup", () => game.socket.on(SOCKET, onSocket));
 Hooks.once("ready", async () => {
   window.addEventListener("pointerdown", onPointerDown, true);
   (game.burnCinema ??= {}).openInspect = () => openInspectManager();
+  game.burnCinema.openJournal = () => openJournal();
   game.burnCinema.inspect = {
     apiVersion: 1,
     version: game.modules.get(MODULE_ID)?.version ?? null,
-    listZones, resetInspectMemory, BEHAVIOR_TYPE, normalizeSystem, openEditor: openInspectEditor,
+    listZones, resetInspectMemory, sendToAll, BEHAVIOR_TYPE, normalizeSystem, openEditor: openInspectEditor,
     ...publicApi()
   };
   if (canvas?.ready) attachCanvas();
+  registerTargetHooks();
+  registerGlint();
+  if (!game.user.isGM) Hooks.on("sightRefresh", foundry.utils.debounce(() => canvas.ready && tryGlints(), 150));
   if (!game.user.isGM) return;
   try {
     await loadStore();
@@ -875,20 +1041,21 @@ Hooks.once("ready", async () => {
   }
 });
 
-/* В штатном окне поведения: ключ текстов спрятан, вместо текстов — кнопка
- * редактора (тексты живут не в регионе). */
+/* В штатном окне поведения вместо полей осмотра — кнопка: и тексты, и
+ * настройки правятся в окне «Осмотр», половина данных в регионе не лежит. */
 Hooks.on("renderRegionBehaviorConfig", (app, element) => {
   const doc = app.document;
   if (doc?.type !== BEHAVIOR_TYPE || !game.user.isGM) return;
   const root = element instanceof HTMLElement ? element : element?.[0];
   if (!root || root.querySelector(".burn-inspect-open-editor")) return;
-  root.querySelector('[name="system.textKey"]')?.closest(".form-group")?.remove();
+  const set = root.querySelector('[name="system.title"]')?.closest("fieldset");
+  for (const f of root.querySelectorAll('[name^="system."]')) f.closest(".form-group")?.remove();
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "burn-inspect-open-editor";
   btn.innerHTML = `<i class="fa-solid fa-feather"></i> ${L("Editor.Open")}`;
   btn.addEventListener("click", () => { openInspectEditor(doc); app.close(); });
-  const where = root.querySelector('[name="system.title"]')?.closest("fieldset") ?? root.querySelector(".window-content") ?? root;
+  const where = set ?? root.querySelector(".window-content") ?? root;
   where.prepend(btn);
 });
 
@@ -900,6 +1067,7 @@ Hooks.on("canvasReady", () => {
 });
 Hooks.on("canvasTearDown", () => {
   closePlaque();
+  waiting.clear();
   ui_.label?.remove();
   ui_.label = null;
   ui_.hoverEl?.classList.remove("burn-inspect-cursor");

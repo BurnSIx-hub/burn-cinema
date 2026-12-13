@@ -30,10 +30,19 @@ function makeClock() {
   let now = 0, seq = 0;
   const timers = new Map();
   const flush = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); };
+  const setTimeout = (fn, ms = 0, ...a) => { const id = ++seq; timers.set(id, { at: now + Math.max(0, ms || 0), fn, a }); return id; };
   return {
     get now() { return now; },
-    setTimeout: (fn, ms = 0, ...a) => { const id = ++seq; timers.set(id, { at: now + Math.max(0, ms || 0), fn, a }); return id; },
+    setTimeout,
     clearTimeout: (id) => { timers.delete(id); },
+    setInterval: (fn, ms) => {
+      const h = { id: 0 };
+      const go = () => { h.id = setTimeout(() => { go(); fn(); }, ms); };
+      go();
+      return h;
+    },
+    clearInterval: (h) => { if (h) timers.delete(h.id); },
+    get size() { return timers.size; },
     async until(t) {
       for (;;) {
         await flush();
@@ -82,6 +91,7 @@ class El {
     return this.children.find(c => sel[0] === "#" ? c.id === sel.slice(1) : c.cls.has(sel.slice(1))) ?? null;
   }
   addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
+  removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] ?? []).filter(f => f !== fn); }
   dispatch(type) { for (const fn of this.listeners[type] ?? []) fn({}); }
 }
 
@@ -92,8 +102,8 @@ const SECTIONS = [
   { id: "s2", name: "Пещера", images: ["e.webp", "f.webp"], tips: ["t3"], prefix: "" }
 ];
 
-function makeWorld({ minSecs = 5, imgMs = 3000, loadMs = {}, late = 0, broken = [] } = {}) {
-  const clock = makeClock();
+// bus — сокет: общий на стол; по умолчанию за столом один ГМ
+function makeWorld({ minSecs = 5, imgMs = 3000, loadMs = {}, late = 0, broken = [], clock = makeClock(), bus = [], me = "gm", start = "A" } = {}) {
   const hooks = {};
   const Hooks = {
     on: (n, fn) => (hooks[n] ??= []).push(fn),
@@ -136,18 +146,18 @@ function makeWorld({ minSecs = 5, imgMs = 3000, loadMs = {}, late = 0, broken = 
   for (const id of ["A", "B", "C"]) scenes.set(id, { id, name: id, active: false, fail: false, view() { return view(this); } });
 
   // ГМ активирует сцену: хук updateScene, затем Scene#_onActivate → view
-  function activate(id, seed = 1000) {
+  function activate(id, seed = 1000, options = null) {
     for (const s of scenes.values()) s.active = false;
     const s = scenes.get(id);
     s.active = true;
     s._stats = { modifiedTime: seed };
-    const options = {};
-    Hooks.call("preUpdateScene", s, { active: true }, options, "gm"); // у ГМа, до отправки
+    if (!options) Hooks.call("preUpdateScene", s, { active: true }, options = {}, "gm"); // у ГМа, до отправки
     const arrive = () => {
       Hooks.callAll("updateScene", s, { active: true }, options, "gm");
       Promise.resolve().then(() => view(s));
     };
     late ? clock.setTimeout(arrive, late) : arrive();
+    return options;
   }
 
   const done = new Set();
@@ -161,11 +171,13 @@ function makeWorld({ minSecs = 5, imgMs = 3000, loadMs = {}, late = 0, broken = 
       clock.setTimeout(() => { images.active--; done.add(url); this.onload?.(); }, imgMs);
     }
     get src() { return this._src; }
-    async decode() { if (broken.includes(this._src)) throw new Error("404"); while (!done.has(this._src)) await new Promise(r => clock.setTimeout(r, 10)); }
+    async decode() { if (broken.includes(this._src)) throw new Error("404"); while (!done.has(this._src) || tab.hidden) await new Promise(r => clock.setTimeout(r, 10)); }
   }
 
   const registry = [];
   const document = {
+    listeners: {}, addEventListener: El.prototype.addEventListener, removeEventListener: El.prototype.removeEventListener,
+    get hidden() { return tab.hidden; },
     body: { appendChild(el) { registry.push(el, ...el.children); } },
     createElement: () => new El(),
     getElementById: (id) => registry.find(e => e.id === id) ?? null,
@@ -173,6 +185,7 @@ function makeWorld({ minSecs = 5, imgMs = 3000, loadMs = {}, late = 0, broken = 
   };
 
   const game = {
+    ready: true,
     i18n: {
       localize: (k) => ru[k] ?? k,
       format: (k, d = {}) => (ru[k] ?? k).replace(/\{(\w+)\}/g, (_, n) => String(d[n] ?? `{${n}}`))
@@ -189,9 +202,15 @@ function makeWorld({ minSecs = 5, imgMs = 3000, loadMs = {}, late = 0, broken = 
       get: (id) => scenes.get(id),
       get contents() { return [...scenes.values()]; }
     },
-    time: { get serverTime() { return 5e6 + clock.now; } },
     modules: { get: () => undefined },
-    user: { isGM: false }
+    user: { isGM: me === "gm", id: me },
+    users: { get: (id) => ({ id, isGM: id === "gm" }) },
+    socket: {
+      on: (ch, fn) => bus.push({ me, fn }),
+      emit: (ch, msg, { recipients } = {}) => {
+        for (const c of bus) if (c.me !== me && (!recipients || recipients.includes(c.me))) clock.setTimeout(() => c.fn(structuredClone(msg), me), 40);
+      }
+    }
   };
 
   // Вкладка свёрнута: браузер копит requestAnimationFrame и отдаёт всё разом при возврате
@@ -204,9 +223,10 @@ function makeWorld({ minSecs = 5, imgMs = 3000, loadMs = {}, late = 0, broken = 
     ui: { notifications: { info() {}, warn() {} } },
     FilePicker: class {},
     Image: FakeImage,
-    performance: { now: () => clock.now },
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout,
+    setInterval: clock.setInterval,
+    clearInterval: clock.clearInterval,
     requestAnimationFrame: raf,
     requestIdleCallback: (cb) => clock.setTimeout(cb, 50),
     console: { log() {}, warn: (...a) => warns.push(a.join(" ")), error: (...a) => warns.push(a.join(" ")) }
@@ -218,9 +238,10 @@ function makeWorld({ minSecs = 5, imgMs = 3000, loadMs = {}, late = 0, broken = 
   // Мир загружен: игрок стоит на активной сцене A
   const A = scenes.get("A");
   A.active = true;
-  canvas.scene = A;
+  canvas.scene = scenes.get(start);
   canvas.ready = true;
   Hooks.callAll("init");
+  Hooks.callAll("setup");
   Hooks.callAll("ready");
 
   const ELS = sandbox.ELS;
@@ -228,8 +249,9 @@ function makeWorld({ minSecs = 5, imgMs = 3000, loadMs = {}, late = 0, broken = 
     clock, canvas, scenes, refused, draws, warns, images, activate, draw, ELS, game,
     visible: () => !!ELS.overlay?.cls.has("els-visible"),
     stalled: () => !!ELS.overlay?.cls.has("els-stalled"),
-    hideTab: () => { tab.hidden = true; },
-    showTab: () => { tab.hidden = false; tab.held.splice(0).forEach(raf); },
+    hideTab: () => { tab.hidden = true; El.prototype.dispatch.call(document, "visibilitychange"); },
+    showTab: () => { tab.hidden = false; tab.held.splice(0).forEach(raf); El.prototype.dispatch.call(document, "visibilitychange"); },
+    leave: (id) => Hooks.callAll("userConnected", { id }, false),
     click: () => ELS.overlay.dispatch("click")
   };
 }
@@ -439,75 +461,82 @@ function check(name, cond, detail = "") {
   check("папка: удалённая секция → первая", ["t1", "t2"].includes(await tipOn(w, "B", 500)));
 }
 
-// 10в. Картинки и записи: у всех одинаковые и меняются одновременно
+// 10в. За столом ГМ и трое: картинки и записи у всех одинаковые и меняются одновременно
 {
   const five = JSON.stringify([{ id: "x", name: "X", prefix: "",
     images: ["1", "2", "3", "4", "5"].map(n => `${n}.webp`), tips: ["т1", "т2", "т3", "т4", "т5"] }]);
-  // Лента показа: что на экране каждые 100 мс, начиная с активации
-  const film = async (opts, { preload = true, seed = 1000, secs = 40 } = {}) => {
-    const w = makeWorld({ minSecs: 60, loadMs: { B: 50000 }, ...opts });
-    await w.game.settings.set("epic-loading-screens", "sections", five);
+  // Лента показа: что на экране у каждого каждые 100 мс, начиная с активации.
+  // act(секунда, миры) — что происходит по ходу
+  const table = async (players, { preload = true, seed = 1000, secs = 60, act = () => {}, gm = {} } = {}) => {
+    const clock = makeClock(), bus = [];
+    const ws = [gm, ...players].map((o, i) => makeWorld({ minSecs: 600, loadMs: { B: 500000 }, ...o, clock, bus, me: i ? `p${i}` : "gm" }));
+    for (const w of ws) await w.game.settings.set("epic-loading-screens", "sections", five);
     const t0 = preload ? 60000 : 0;
-    await w.clock.until(t0);
-    w.activate("B", seed);
-    const out = [];
+    await clock.until(t0);
+    const options = ws[0].activate("B", seed);
+    for (const w of ws.slice(1)) w.activate("B", seed, options);
+    const films = ws.map(() => []);
     for (let t = 100; t <= secs * 1000; t += 100) {
-      await w.clock.until(t0 + t);
-      const bg = w.ELS.bgNext.style.backgroundImage || w.ELS.bg.style.backgroundImage || "";
-      out.push(`${bg}|${w.ELS.tipText.innerHTML}`);
+      await clock.until(t0 + t);
+      if (t % 1000 === 0) act(t / 1000, ws);
+      ws.forEach((w, i) => films[i].push({
+        pic: w.visible() ? (w.ELS.bgNext.style.backgroundImage || w.ELS.bg.style.backgroundImage || "") : "×",
+        tip: w.visible() ? w.ELS.tipText.innerHTML : "×" }));
     }
-    return out;
+    return films;
   };
-  const turns = (f) => f.flatMap((v, i) => (i && v.split("|")[0] !== f[i - 1].split("|")[0] ? [(i + 1) * 100] : []));
-  const a = await film(), b = await film({ imgMs: 900 }), c = await film({ late: 1500 });
-  check("вместе: лента совпадает", a.join() === b.join());
-  check("вместе: за 35 с показаны все картинки", new Set(a.map(v => v.split("|")[0]).filter(Boolean)).size === 5);
-  check("вместе: и все записи", new Set(a.map(v => v.split("|")[1]).filter(Boolean)).size === 5);
-  // Весть дошла на полторы секунды позже: со второго слайда всё вровень
-  check("вместе: опоздавший меняет слайды тогда же", a.slice(80).join() === c.slice(80).join(), `${turns(a)} / ${turns(c)}`);
-  const other = await film({}, { seed: 1001 });
-  check("вместе: в другой раз порядок другой", a.join() !== other.join());
-  // Картинки не скачаны: запись всё равно вовремя, чужая картинка не подставляется
-  const slow = await film({ imgMs: 2000 }, { preload: false });
-  check("вместе: без скачанных картинок записи те же", slow.every((v, i) => v.split("|")[1] === a[i].split("|")[1]));
-  check("вместе: без скачанных картинок — та же картинка или прежняя", slow.slice(30).every((v, i) => v.split("|")[0] === a[i + 30].split("|")[0]), `${turns(slow)}`);
-  // Канал настолько медленный, что картинка не успевает за слайд, — экран не остаётся пустым
-  const snail = await film({ imgMs: 9000 }, { preload: false });
-  check("вместе: на медленном канале экран не пустой", !!snail.at(-1).split("|")[0]);
-  // Игрок свернул вкладку на три смены и вернулся: на экране нынешняя картинка, а не чернота
+  // Сколько времени (мс) на открытых экранах разные картинки; пустой экран — ещё не картинка
+  const apart = (films, key = "pic") => films[0].filter((_, t) => new Set(films.map(f => f[t][key]).filter(v => v && v !== "×")).size > 1).length * 100;
+  const kinds = (film, key = "pic") => new Set(film.map(v => v[key]).filter(v => v && v !== "×")).size;
+
+  const a = await table([{}, {}, {}]);
+  check("стол: картинки скачаны — листаются вместе", apart(a) <= 900 && a.every(f => kinds(f) === 5), `врозь ${apart(a)} мс, картинок ${a.map(f => kinds(f))}`);
+  check("стол: и записи вместе", apart(a, "tip") <= 900 && a.every(f => kinds(f, "tip") === 5), `${apart(a, "tip")} мс`);
+  check("стол: в другой раз порядок другой", JSON.stringify(a[0]) !== JSON.stringify((await table([{}], { seed: 1001 }))[0]));
+
+  // Разные каналы: быстрые ждут медленного, никто не листает вперёд
+  const slow = await table([{ imgMs: 300 }, { imgMs: 8000 }, { imgMs: 15000 }], { preload: false, secs: 120, gm: { imgMs: 50 } });
+  check("стол: разные каналы — картинка одна на всех", apart(slow) <= 1800, `врозь ${apart(slow)} мс`);
+  check("стол: разные каналы — картинки всё же меняются", slow.every(f => kinds(f) >= 4), `${slow.map(f => kinds(f))}`);
+  check("стол: разные каналы — записи не ждут картинок", slow.every(f => kinds(f, "tip") === 5));
+
+  // Весть о смене сцены дошла позже
+  const late = await table([{ late: 1500 }, {}]);
+  check("стол: опоздавший листает со всеми", apart(late) <= 900 && kinds(late[1]) === 5, `${apart(late)} мс`);
+
+  // Единственный игрок отозвался только через 20 с: ведущий его дождался
+  const deaf = await table([{ late: 20000 }], { gm: { start: "B" }, secs: 80 });
+  check("стол: поздний отклик — листается", kinds(deaf[1]) === 5, `${kinds(deaf[1])}`);
+
+  // Битая картинка у всех: показ идёт дальше
+  const bad = await table([{ broken: ["2.webp"] }], { gm: { broken: ["2.webp"] } });
+  check("стол: битая картинка не останавливает показ", bad.every(f => kinds(f) === 4) && apart(bad) <= 900, `${bad.map(f => kinds(f))}, ${apart(bad)} мс`);
+
+  // Свёрнутую вкладку не ждут; вернулся — нынешняя картинка, а не чернота
+  const tab = await table([{}, {}], { act: (t, ws) => { if (t === 5) ws[1].hideTab(); if (t === 30) ws[1].showTab(); } });
+  check("стол: свёрнутую вкладку не ждут", kinds(tab[2].slice(0, 290)) >= 4, `${kinds(tab[2].slice(0, 290))}`);
+  check("стол: после возврата та же картинка и не чернота", tab[1].slice(302).every((v, i) => v.pic) && apart(tab.map(f => f.slice(310))) <= 900, `${apart(tab.map(f => f.slice(310)))} мс`);
+
+  // Медленный вышел — остальные листают дальше
+  const left = await table([{ imgMs: 1e9 }, {}], { preload: false, act: (t, ws) => { if (t === 20) ws[0].leave("p1"); } });
+  check("стол: пока один не готов, все на одной картинке", kinds(left[2].slice(0, 190)) === 1, `${kinds(left[2].slice(0, 190))}`);
+  check("стол: вышедшего не ждут", kinds(left[2]) >= 4, `${kinds(left[2])}`);
+
+  // У ГМа экран уже закрылся, а игроки ещё грузятся: листает всё равно он
+  const alone = await table([{}, {}], { gm: { minSecs: 2, loadMs: { B: 500 } } });
+  check("стол: экран ГМа закрылся — у игроков листается", alone[0].at(-1).pic === "×" && kinds(alone[1]) === 5 && apart(alone) <= 900, `${kinds(alone[1])}, ${apart(alone)} мс`);
+
+  // ГМ уже смотрит эту сцену и только теперь её активирует: своего экрана у него нет вовсе
+  const ahead = await table([{}, {}], { gm: { start: "B" } });
+  check("стол: ГМ уже на этой сцене — у игроков листается", ahead[0].every(v => v.pic === "×") && kinds(ahead[1]) === 5 && apart(ahead) <= 900, `${kinds(ahead[1])}, ${apart(ahead)} мс`);
+
+  // Игрок закрыл экран: досчитывать за него незачем, таймер ведущего гаснет
   {
-    const w = makeWorld({ minSecs: 60, loadMs: { B: 50000 } });
-    await w.game.settings.set("epic-loading-screens", "sections", five);
-    await w.clock.until(60000);
+    const w = makeWorld({ minSecs: 2, loadMs: { B: 500 } });
     w.activate("B");
-    await w.clock.until(65000);
-    w.hideTab();
-    await w.clock.until(86000);
-    w.showTab();
-    const seen = [];
-    for (let t = 86100; t <= 87800; t += 100) { await w.clock.until(t); seen.push(w.ELS.bgNext.style.backgroundImage || w.ELS.bg.style.backgroundImage); }
-    check("вкладка: после возврата нет чёрного экрана", seen.every(Boolean), JSON.stringify(seen));
-    check("вкладка: картинка та же, что у всех", seen.at(-1) === a[277].split("|")[0], `${seen.at(-1)} / ${a[277]}`);
+    await w.clock.until(90000);
+    check("ведущий: экранов нет — останавливается", !w.ELS._onStep && w.clock.size === 0, `таймеров ${w.clock.size}`);
   }
-  // Нескачанная картинка опоздала, а на экране уже следующая, скачанная: вторую не показываем дважды
-  {
-    const twice = [];
-    for (let seed = 1; seed <= 12; seed++) {
-      const w = makeWorld({ minSecs: 60, imgMs: 9000, loadMs: { B: 50000 } });
-      await w.game.settings.set("epic-loading-screens", "sections", five);
-      await w.clock.until(20000); // скачаны две из пяти
-      const fades = [], orig = w.ELS._crossfade, set = w.ELS._setBg;
-      w.ELS._crossfade = function (src, ...rest) { fades.push(src); return orig.call(this, src, ...rest); };
-      w.ELS._setBg = function (src, ...rest) { fades.push(src); return set.call(this, src, ...rest); };
-      w.activate("B", seed);
-      await w.clock.until(60000);
-      if (fades.some((v, i) => v === fades[i - 1])) twice.push(`${seed}: ${fades}`);
-    }
-    check("вместе: одна картинка не всплывает дважды подряд", !twice.length, twice.join(" / "));
-  }
-  // Битая картинка не останавливает показ
-  const bad = await film({ broken: ["2.webp"] });
-  check("вместе: битая картинка не ломает остальные", new Set(bad.map(v => v.split("|")[0]).filter(Boolean)).size === 4);
 }
 
 // 11. Переводы: одинаковые ключи

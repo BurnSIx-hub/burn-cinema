@@ -13,6 +13,8 @@ const DEFAULT_SHOW_TIPS  = true;
 const defaultTipPrefix = () => game.i18n.localize("ELS.DefaultTipPrefix");
 const SLIDE_MS           = 7000;
 const AHEAD_MS           = 3000; // за сколько до смены готовим следующую картинку
+const IDLE_TICKS         = 8; // столько смен подряд ждём, не откроется ли у кого экран
+const SOCKET             = "module.burn-cinema"; // канал общий с другими частями, наши сообщения — els.*
 const STALL_MS           = 15000; // столько ждём canvasReady, потом смотрим, грузится ли ещё холст
 const WATCH_MS           = 2000;  // шаг повторной проверки, пока холст грузится
 
@@ -167,7 +169,7 @@ const ELS = {
   _minDone:      false,
   _stalled:      false,
   _stopCycleFn:  null,
-  _cycleTimer:   null,
+  _onStep:       null,
   _aheadTimer:   null,
   _fade:         null,  // идущая смена картинки: { timer }
   _minTimer:     null,
@@ -287,19 +289,22 @@ const ELS = {
     if (on && this.stallLabel) this.stallLabel.textContent = L("StillLoading");
   },
 
-  // ── Цикл слайдов: порядок случайный, но у всех один, и сменяются они одновременно ──
-  _startCycle(images, tips, fadeMs, { seed, since }) {
-    const imgs = shuffleBy(images, seed);
-    const tps  = shuffleBy(tips, seed + 1);
-    // Поправку к часам сервера берём раз за показ: посреди загрузки карты страница
-    // подвисает, и Foundry, сверяя часы, может ошибиться на эту задержку
-    const lead   = game.time.serverTime - performance.now();
-    const passed = () => Math.max(0, lead + performance.now() - since);
-    const slide  = () => Math.floor(passed() / SLIDE_MS);
+  // ── Слайды: порядок случайный, но у всех один; когда сменить — решает Lead ──
+  _startCycle(images, tips, fadeMs, stamp) {
+    const imgs = shuffleBy(images, stamp.seed);
+    const tps  = shuffleBy(tips, stamp.seed + 1);
 
     let active = true;
-    this._stopCycleFn = () => { active = false; };
     const alive = () => active;
+    // Свёрнутая вкладка картинок не рисует и не раскодирует: её не ждём
+    let ready = 0;
+    const report = () => tell(stamp, document.hidden ? { away: true } : { ready });
+    document.addEventListener("visibilitychange", report);
+    this._stopCycleFn = () => {
+      active = false;
+      document.removeEventListener("visibilitychange", report);
+      tell(stamp, { done: true });
+    };
 
     // Картинка годится, только когда раскодирована: «уже скачана» ещё не значит
     // «под рукой» — сервер просит браузер перепроверить файл, и посреди загрузки
@@ -316,67 +321,54 @@ const ELS = {
       return pics.get(src).ok;
     };
 
-    let want = null, current = null, busy = false;
-    const present = (src) => {
-      current ? this._crossfade(src, fadeMs) : this._setBg(src, alive);
-      current = src;
-    };
-    // Нескачанные идут по одной, чтобы не отнимать канал у карты. Опоздавшую
-    // показываем, только если на экране ещё пусто, и берёмся за ту, что у всех сейчас.
-    const download = async () => {
-      if (busy) return;
-      busy = true;
-      const src = want, ok = await pic(src);
-      busy = false;
-      if (!active) return;
-      if (ok && (src === want || !current)) present(src);
-      if (src !== want && want !== current) showImage(want);
-    };
-    const showImage = async (src) => {
-      want = src;
-      if (!ELSCache.has(src)) return download();
-      if (await pic(src) && active && src === want) present(src);
-    };
-
-    const show = (i, first) => {
-      if (imgs.length && (imgs.length > 1 || first)) showImage(imgs[i % imgs.length]);
-
-      if (tps.length) {
-        this.tipText?.classList.remove("els-tip-show");
-        setTimeout(() => {
-          if (!active || !this.tipText) return;
-          this.tipText.innerHTML = tps[i % tps.length];
-          this.tipText.classList.add("els-tip-show");
-        }, first ? 350 : fadeMs * 0.6);
+    let want = -1, current = null;
+    const showImage = async (i) => {
+      if (!imgs.length || i === want) return;
+      want = i;
+      clearTimeout(this._aheadTimer);
+      const src = imgs[i % imgs.length], ok = await pic(src);
+      if (!active || i !== want) return;
+      if (ok && src !== current) {
+        current ? this._crossfade(src, fadeMs) : this._setBg(src, alive);
+        current = src;
       }
+      if (imgs.length < 2) return;
+      // Следующую качаем, только когда эта уже на экране: по одной, чтобы не отнимать
+      // канал у карты. О битой тоже докладываем — иначе из-за неё встали бы все.
+      this._aheadTimer = setTimeout(async () => {
+        await pic(imgs[(i + 1) % imgs.length]);
+        if (active && i === want) { ready = i + 1; report(); }
+      }, SLIDE_MS - AHEAD_MS);
     };
 
-    let idx = slide();
-    show(idx, true);
-    if (imgs.length < 2 && tps.length < 2) return;
-
-    const tick = () => {
-      const left = Math.ceil((idx + 1) * SLIDE_MS - passed());
-      if (imgs.length > 1) {
-        this._aheadTimer = setTimeout(() => { if (active && !busy) pic(imgs[(idx + 1) % imgs.length]); }, Math.max(0, left - AHEAD_MS));
-      }
-      this._cycleTimer = setTimeout(() => {
-        if (!active) return;
-        clearTimeout(this._aheadTimer);
-        const now = slide();
-        if (now > idx) show(idx = now, false);
-        tick();
-      }, Math.max(1, left));
+    let tip = -1;
+    const showTip = (t) => {
+      const text = tps[t % tps.length];
+      if (!tps.length || text === tip) return;
+      const first = tip === -1;
+      tip = text;
+      this.tipText?.classList.remove("els-tip-show");
+      setTimeout(() => {
+        if (!active || !this.tipText) return;
+        this.tipText.innerHTML = text;
+        this.tipText.classList.add("els-tip-show");
+      }, first ? 350 : fadeMs * 0.6);
     };
-    tick();
+
+    this._onStep = (step) => {
+      if (step.id !== stamp.id) return;
+      showImage(step.i);
+      showTip(step.t);
+    };
+    report();
+    this._onStep(_step.id === stamp.id ? _step : { id: stamp.id, i: 0, t: 0 });
   },
 
   _stopCycle() {
     if (this._stopCycleFn) { this._stopCycleFn(); this._stopCycleFn = null; }
-    clearTimeout(this._cycleTimer);
     clearTimeout(this._aheadTimer);
     clearTimeout(this._fade?.timer);
-    this._cycleTimer = this._aheadTimer = this._fade = null;
+    this._onStep = this._aheadTimer = this._fade = null;
   },
 
   // ── Работа с фоном ────────────────────────────────────────
@@ -1279,19 +1271,77 @@ Hooks.on("getSceneControlButtons", (controls) => {
 // Инициализируется в Hooks.once("ready") выше.
 let _activeSceneId = null;
 
-// Отметка последней активации. seed задаёт порядок картинок и записей: время правки
-// сцены ставит сервер, оно у всех одно. since — начало показа по часам сервера, его
-// присылает вместе с активацией тот, кто её сделал. Одного времени правки мало: это
-// дата, а serverTime идёт от запуска мира.
+// Отметка последней активации, у всех клиентов одна: время правки сцены ставит сервер.
+// Из неё и порядок картинок и записей (seed), и имя показа (id). lead — кто сменил
+// сцену: его вкладка листает слайды для всех (mine — это она и есть).
+const TAB = uid();
 let _stamp = null;
-const stampOf = (scene, options) => ({
-  seed:  scene?._stats?.modifiedTime ?? 0,
-  since: options?.elsSince ?? game.time.serverTime,
-});
+const stampOf = (scene, options, userId = null) => {
+  const seed = scene?._stats?.modifiedTime ?? 0;
+  return { id: `${scene?.id}.${seed}`, seed, lead: userId, mine: !!userId && options?.elsTab === TAB };
+};
 
 Hooks.on("preUpdateScene", (_scene, changes, options) => {
-  if (changes.active) options.elsSince = game.time.serverTime;
+  if (changes.active) options.elsTab = TAB;
 });
+
+// Раньше каждый листал сам, по часам сервера: у кого следующая картинка не успела
+// скачаться, тот оставался на прежней, и за столом видели разное. Теперь ведущая
+// вкладка ждёт, пока следующая картинка будет готова у всех, чей экран ещё открыт.
+let _step = { id: null, i: 0, t: 0 }; // последний шаг: i — картинка, t — запись
+const Lead = {
+  id: null, i: 0, t: 0, idle: 0, timer: null,
+  here: new Map(), // userId → до какой картинки он готов
+
+  start(scene, id) {
+    this.stop();
+    const { images = [], tips = [] } = getSectionForScene(scene) ?? {};
+    if (images.length < 2 && tips.length < 2) return;
+    Object.assign(this, { id, i: 0, t: 0, idle: 0, timer: setInterval(() => this.tick(), SLIDE_MS) });
+  },
+
+  stop() {
+    clearInterval(this.timer);
+    this.id = this.timer = null;
+    this.here.clear();
+  },
+
+  hear(userId, { id, ready, away, done }) {
+    if (id !== this.id) return;
+    if (done) this.here.delete(userId); else this.here.set(userId, away ? Infinity : ready);
+  },
+
+  tick() {
+    // Открытых экранов нет. Гаснем не сразу: страница игрока могла подвиснуть на прошлой
+    // карте и отозваться позже, а с погасшим ведущим она осталась бы на первой картинке
+    if (!this.here.size) return ++this.idle > IDLE_TICKS ? this.stop() : undefined;
+    this.idle = 0;
+    this.t++;
+    if ([...this.here.values()].every((ready) => ready > this.i)) this.i++;
+    const step = { type: "els.step", id: this.id, i: this.i, t: this.t };
+    game.socket.emit(SOCKET, step);
+    onStep(step);
+  },
+};
+
+function onStep(step) {
+  _step = step;
+  ELS._onStep?.(step);
+}
+
+/** Сказать ведущему: экран открыт и готов до картинки ready, вкладка свёрнута (away) или экран закрыт (done). */
+function tell({ id, lead, mine }, msg) {
+  if (mine) Lead.hear(game.user.id, { id, ...msg });
+  else if (lead) game.socket.emit(SOCKET, { type: "els.tell", id, ...msg }, { recipients: [lead] });
+}
+
+Hooks.once("setup", () => game.socket.on(SOCKET, (msg, senderId) => { // senderId подставляет сервер
+  if (!game.ready) return; // пришедшее во время загрузки ядро повторит
+  if (msg?.type === "els.tell") Lead.hear(senderId, msg);
+  else if (msg?.type === "els.step" && game.users.get(senderId)?.isGM) onStep(msg);
+}));
+// Игрок вышел или перезагрузил страницу — остальные его не ждут
+Hooks.on("userConnected", (user, connected) => { if (!connected) Lead.here.delete(user.id); });
 
 // Scene#view не переключает сцену, пока холст грузит прошлую (canvas.loading), —
 // только предупреждает. ГМ сменил карту, пока игрок ещё грузил предыдущую, —
@@ -1323,8 +1373,10 @@ function _catchUp() {
 
 // updateScene active:true — единственный надёжный сигнал смены сцены.
 // Здесь сразу обновляем _activeSceneId и показываем оверлей.
-Hooks.on("updateScene", (scene, changes, options) => {
+Hooks.on("updateScene", (scene, changes, options, userId) => {
   if (!changes.active) return;
+  const stamp = stampOf(scene, options, userId);
+  if (stamp.mine) Lead.start(scene, stamp.id); // листает, даже если свой экран ему не нужен
   if (game.settings.get("core", "noCanvas")) return; // холст выключен у игрока: грузить нечего, canvasReady не придёт
 
   // Если canvas уже показывает эту сцену и готов — смысла в оверлее нет.
@@ -1335,7 +1387,7 @@ Hooks.on("updateScene", (scene, changes, options) => {
   }
 
   _activeSceneId = scene.id;
-  _stamp = stampOf(scene, options);
+  _stamp = stamp;
   // Хуки update* идут раньше, чем Foundry вызывает Scene#view, — отказ виден здесь
   if (canvas?.loading) _catchUpPending = true;
   ELS.show(scene, _stamp);

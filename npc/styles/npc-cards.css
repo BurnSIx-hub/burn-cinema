@@ -346,6 +346,7 @@
   border-radius: 15%;
   background: transparent;
   user-select: none;
+  container-type: size; /* cqw/cqh у картинки — размер окна */
 }
 
 /* Одна раскладка арта и в Мастерской, и в коллекции, и в показе:
@@ -363,6 +364,19 @@
   transform-origin: top center;
   border: none;
   max-width: none;
+}
+/* Загрузившийся арт (--ar — его ширина к высоте) лежит целиком: рамка картинки
+   покрывает окно так же, как cover, но не режет её. В окне на 100% вид прежний,
+   а уменьшение и сдвиг открывают то, что раньше было срезано.
+   Масштаб — всё так же от середины верхнего края окна. */
+.npc-card-art img[data-ar] {
+  --w: max(100cqw, 100cqh * var(--ar));
+  --h: max(100cqh, 100cqw / var(--ar));
+  width: var(--w);
+  height: var(--h);
+  max-height: none;
+  margin: calc((100cqh - var(--h)) / 2) 0 0 calc((100cqw - var(--w)) / 2);
+  transform-origin: 50% calc((var(--h) - 100cqh) / 2);
 }
 
 /* Text block — на подложке, чтобы читалось на любой рамке и арте */
@@ -487,6 +501,9 @@ button[data-tool="npc-cards-open"]:hover {
   left: 0; width: 100%; top: -31.25%; height: 131.25%;
   transform: translateZ(9px);
   pointer-events: none;
+  /* Видно только то, что в слое (маска того же размера): обрезка ничего не прячет,
+     но арт, который больше слоя, не растягивает прокрутку окна */
+  overflow: clip;
   -webkit-mask: url("../assets/cards/relief/pop.webp") center / 100% 100% no-repeat;
   mask: url("../assets/cards/relief/pop.webp") center / 100% 100% no-repeat;
 }
@@ -497,6 +514,7 @@ button[data-tool="npc-cards-open"]:hover {
 /* Мышью арт двигают только в Мастерской. В остальных местах невидимый край
    увеличенного арта перехватывал бы щелчки мимо карточки. */
 #npc-cards-app .npc-stage .npc-relief .npc-card-art { pointer-events: auto; }
+#npc-cards-app .npc-stage .npc-card-art img { pointer-events: none; }
 .npc-relief .npc-card-art img { filter: drop-shadow(0 4px 5px rgba(0,0,0,.6)); }
 /* Низ окна уходит в темноту — край арта, поднятого вверх, не виден */
 .npc-rl-fade {

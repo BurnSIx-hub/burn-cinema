@@ -375,11 +375,7 @@ function buildCardHTML(card) {
     : "";
 
   // Та же раскладка, что в Мастерской: сдвиг и масштаб от середины верха
-  const imgStyle = 'style="' + artImgStyle(card) + '"';
-
-  const artInner = card.image
-    ? '<img src="' + esc(card.image) + '" alt="' + esc(card.name) + '" loading="lazy" draggable="false" ' + imgStyle + '>'
-    : "";
+  const artInner = artImg(card);
 
   const nameSizeStyle = card.nameFontSize ? ' style="font-size:' + card.nameFontSize + 'px;"' : "";
   const descSizeStyle = card.descFontSize ? ' style="font-size:' + card.descFontSize + 'px;"' : "";
@@ -408,10 +404,7 @@ function buildCardHTML(card) {
 function buildReliefHTML(card, tmpl) {
   const m = tmpl.relief;
   const R = (f) => modPath("assets/cards/relief/" + f);
-  const imgStyle = 'style="' + artImgStyle(card) + '"';
-  const artInner = card.image
-    ? '<img src="' + esc(card.image) + '" alt="' + esc(card.name) + '" loading="lazy" draggable="false" ' + imgStyle + '>'
-    : "";
+  const artInner = artImg(card);
   const textStyle = (card.textOffsetX || card.textOffsetY)
     ? 'style="left:calc(var(--npc-text-left,10%) + ' + (card.textOffsetX||0) + 'px);top:calc(var(--npc-text-top,77%) + ' + (card.textOffsetY||0) + 'px);"'
     : "";
@@ -481,11 +474,40 @@ function cardBox(card, scale) {
   return '<div class="npc-box"' + style + '><div class="npc-box-in">' + buildCardHTML(card) + '</div></div>';
 }
 
+/** Соотношение сторон артов по адресу картинки: узнаётся, когда картинка загрузилась. */
+const ART_AR = new Map();
+/** Ключ адреса: арт бывает встроенным data:-адресом в мегабайты — его не копируем целиком. */
+const arKey = (src) => (src?.length > 512 ? src.length + ":" + src.slice(0, 64) + src.slice(-256) : src);
+
 /** Стиль картинки арта — один для Мастерской, коллекции и показа. */
 function artImgStyle(card) {
   const n = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
   const scale = n(card.imgScale, 100) / 100 || 1;
-  return "left:" + n(card.imgOffsetX) + "px;top:" + n(card.imgOffsetY) + "px;transform:scale(" + scale + ");";
+  const ar = ART_AR.get(arKey(card.image));
+  return "left:" + n(card.imgOffsetX) + "px;top:" + n(card.imgOffsetY) + "px;transform:scale(" + scale + ");" + (ar ? "--ar:" + ar + ";" : "");
+}
+
+/** Картинка арта; с известным соотношением сторон она сразу целиком (см. .npc-card-art img[data-ar]). */
+function artImg(card) {
+  if (!card.image) return "";
+  return '<img src="' + esc(card.image) + '" alt="' + esc(card.name) + '" loading="lazy" draggable="false"'
+    + (ART_AR.has(arKey(card.image)) ? " data-ar" : "") + ' style="' + artImgStyle(card) + '">';
+}
+
+/**
+ * Арт загрузился — рамка картинки становится размером со всю картинку, а не с окно.
+ * Раньше картинка обрезалась по окну (cover), и масштаб со сдвигом двигали уже
+ * обрезанное: срезанную голову было не вернуть. В окне на 100% вид прежний,
+ * у объёмных рамок над окном теперь видно то, что раньше срезалось.
+ * Слушают окно карточек, показ и осмотр (load не всплывает — ловим на погружении).
+ */
+function onArtLoad(e) {
+  const img = e.target;
+  if (!img?.matches?.(".npc-card-art img") || !img.naturalWidth || !img.naturalHeight) return;
+  const ar = Math.round(img.naturalWidth / img.naturalHeight * 1e5) / 1e5;
+  ART_AR.set(arKey(img.getAttribute("src")), ar);
+  img.style.setProperty("--ar", String(ar));
+  img.setAttribute("data-ar", "");
 }
 
 // ── Показ и осмотр (scripts/fx.mjs) ───────────────────────────────────────────
@@ -497,6 +519,7 @@ function fxOpts(card) {
   const metal = tmpl?.relief || "gold";
   return {
     html: buildCardHTML(card),
+    fit: onArtLoad,
     metal,
     back: modPath("assets/cards/relief/back-" + metal + ".webp"),
     info: modPath("assets/cards/relief/info-" + metal + ".webp"),
@@ -561,6 +584,7 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
     await super._onFirstRender(context, options);
     this.element.addEventListener("pointermove", onTiltMove, { passive: true });
     this.element.addEventListener("pointerleave", resetTilt);
+    this.element.addEventListener("load", onArtLoad, true);
   }
 
   async _renderHTML() {
@@ -1191,9 +1215,12 @@ class NPCCardsApp extends foundry.applications.api.ApplicationV2 {
           textEl.style.top  = "calc(var(--npc-text-top, 77%) + " + d.textOffsetY + "px)";
         });
       }
-      if (artEl) {
-        artEl.style.cursor = "grab";
-        makeDraggable(artEl, (dx, dy) => {
+      // Тянут за окно арта: рамка картинки шире окна, её невидимый край
+      // не должен ловить мышь над рамкой и подписью
+      const artWin = artEl?.parentElement;
+      if (artEl && artWin) {
+        artWin.style.cursor = "grab";
+        makeDraggable(artWin, (dx, dy) => {
           d.imgOffsetX += dx; d.imgOffsetY += dy;
           artEl.style.left = d.imgOffsetX + "px";
           artEl.style.top  = d.imgOffsetY + "px";

@@ -64,7 +64,8 @@ export async function runNpcTests(check) {
 
   // Раскладка арта: редактор не подменяет то, что строит карточка
   const main = readFileSync(join(root, "npc/scripts/main.mjs"), "utf8");
-  check("npc: карточка строит арт через artImgStyle", /const imgStyle = 'style="' \+ artImgStyle\(card\)/.test(main));
+  check("npc: карточка строит арт через artImg", (main.match(/const artInner = artImg\(card\);/g) ?? []).length === 2);
+  check("npc: картинка арта со стилем artImgStyle", /function artImg\(card\)[\s\S]*?style="' \+ artImgStyle\(card\)/.test(main));
   check("npc: редактор не переписывает ширину и высоту арта", !/artEl\.style\.(width|height)\s*=/.test(main));
   check("npc: в Мастерской сдвиг мыши делится на масштаб карточки", /\(ev\.clientX - sx\) \/ STAGE_SCALE/.test(main));
   check("npc: игрок получает карточку без полей ГМа", (main.match(/card: publicCard\(card\)/g) ?? []).length === 3);
@@ -85,6 +86,19 @@ export async function runNpcTests(check) {
   check("npc: показ и осмотр крупнят zoom, а не scale() (иначе мыло)", /zoom: var\(--rs/.test(fxScale) && !/scale\(/.test(fxScale));
   const art = css.match(/\.npc-card-art img \{[^}]*\}/)?.[0] ?? "";
   check("npc: арт вписан в окно и масштабируется от середины верха", /height: 100%/.test(art) && /transform-origin: top center/.test(art));
+  const whole = css.match(/\.npc-card-art img\[data-ar\] \{[^}]*\}/)?.[0] ?? "";
+  check("npc: загрузившийся арт лежит целиком, масштаб от середины верха окна",
+    /container-type: size/.test(css.match(/\n\.npc-card-art \{[^}]*\}/)?.[0] ?? "")
+    && /--w: max\(100cqw, 100cqh \* var\(--ar\)\)/.test(whole) && /--h: max\(100cqh, 100cqw \/ var\(--ar\)\)/.test(whole)
+    && /transform-origin: 50% calc\(\(var\(--h\) - 100cqh\) \/ 2\)/.test(whole));
+  const fxSrc = readFileSync(join(root, "npc/scripts/fx.mjs"), "utf8");
+  check("npc: соотношение сторон ловят окно, показ и осмотр",
+    /this\.element\.addEventListener\("load", onArtLoad, true\)/.test(main) && /fit: onArtLoad/.test(main)
+    && (fxSrc.match(/ov\.addEventListener\("load", opts\.fit, true\)/g) ?? []).length === 2);
+  check("npc: в Мастерской арт тянут за окно, невидимый край картинки мышь не ловит",
+    /makeDraggable\(artWin,/.test(main) && /\.npc-stage \.npc-card-art img \{ pointer-events: none; \}/.test(css));
+  check("npc: слой арта объёмной рамки обрезан по себе (без лишней прокрутки)", /overflow: clip;/.test(css.match(/\.npc-rl-fig \{[^}]*\}/)?.[0] ?? ""));
+  check("npc: показ подгоняет уже загруженный арт до появления", /if \(i\.complete\) opts\.fit\?\.\(\{ target: i \}\)/.test(fxSrc));
   check("npc: подпись на подложке — светлой или тёмной", /\[data-tone="light"\] \.npc-card-text \{[^}]*background/.test(css) && /\[data-tone="dark"\] \.npc-card-text \{[^}]*background/.test(css));
   check("npc: описание больше не через mix-blend-mode", !/mix-blend-mode: difference/.test(css));
   check("npc: стили окна не выходят за его пределы", !/^\.npc-(bar|btn|pill|side|grid|folders|form)\b/m.test(css));
@@ -102,7 +116,7 @@ export async function runNpcTests(check) {
   for (const m of OLD5) if (!existsSync(join(root, `npc/assets/cards/relief/pop-${m}.webp`))) missing.push(`pop-${m}.webp`);
   check("npc: все слои чеканных рамок на месте", !missing.length, missing.join(", "));
   const rb = main.match(/function buildReliefHTML[\s\S]*?\n\}/)?.[0] ?? "";
-  check("npc: у объёмной карточки арт ставится тем же стилем", /artImgStyle\(card\)/.test(rb) && /class="npc-card-art"/.test(rb));
+  check("npc: у объёмной карточки арт ставится тем же стилем", /artImg\(card\)/.test(rb) && /class="npc-card-art"/.test(rb));
   const rArt = css.match(/\.npc-relief \.npc-card-art \{[^}]*\}/)?.[0] ?? "";
   check("npc: окно арта объёмной карточки того же размера", /width: 74%/.test(rArt) && /height: 51\.07%/.test(rArt) && /top: 29\.88%/.test(rArt));
   check("npc: фольга сохраняется", /foil: !!d\.foil/.test(main));

@@ -173,6 +173,7 @@ export async function showReveal(card, opts) {
     + '<div class="npc-rv-title"><span>' + esc(card.name) + '</span></div>'
     + '<div class="npc-rv-hint">' + esc(opts.labels.revealHint) + '</div>';
   document.body.appendChild(ov);
+  ov.addEventListener("load", opts.fit, true);
 
   const fx = makeFx(ov.querySelector("canvas"));
   const cardEl = ov.querySelector(".npc-card");
@@ -225,6 +226,8 @@ export async function showReveal(card, opts) {
     wait(2500),
   ]);
   if (closed) return;
+  // Арт, загрузившийся до слушателя или раньше load, — сразу целиком, без скачка на виду
+  ov.querySelectorAll(".npc-card-art img").forEach(i => { if (i.complete) opts.fit?.({ target: i }); });
 
   // 1. Прилёт рубашкой вперёд со шлейфом
   const anim = fly.animate([
@@ -317,6 +320,7 @@ export function showInspect(card, showInfo, opts) {
     + '</div></div></div></div>'
     + '<div class="npc-rv-hint">' + esc(opts.labels.inspectHint) + '</div>';
   doc.body.appendChild(ov);
+  ov.addEventListener("load", opts.fit, true);
   win.requestAnimationFrame(() => ov.classList.add("in"));
 
   const flip = ov.querySelector(".npc-fx-flip"), tilt = ov.querySelector(".npc-fx-tilt"), cardEl = ov.querySelector(".npc-card");

@@ -11,6 +11,8 @@ export const ALIGN = ["left", "center", "right"];
 /** Рисунок над названием главы: знак в круге и цвет линий. Первый — если не выбрано. */
 export const SIGNS = ["star", "wave", "moon", "sword", "none"];
 export const TONES = ["gold", "ice", "blood", "moss"];
+/** Как показать картинку или видео: во весь экран, целиком на чёрном, в рамке поверх карты. */
+export const FITS = ["cover", "contain", "frame"];
 /** Эффекты на тексте (fx.mjs). Пустое значение — без эффекта. */
 export const EFFECTS = ["glitch", "static", "runes", "tremble", "water", "double", "flicker", "dust", "drip"];
 
@@ -50,6 +52,21 @@ function normalizeStyle(s) {
   };
 }
 
+/** Видео узнаём по расширению, как ядро (CONST.VIDEO_FILE_EXTENSIONS). */
+export const isVideo = (src) => /\.(m4v|mp4|ogv|webm)(\?.*)?$/i.test(src ?? "");
+
+/** Картинка или видео за надписью. Пустой src — без них. */
+function normalizeMedia(m) {
+  m = m && typeof m === "object" ? m : {};
+  return {
+    src: str(m.src, 2000),
+    fit: oneOf(m.fit, FITS) || "cover",
+    vol: num(m.vol, 0, 100, 80),              // громкость видео, %
+    loop: m.loop === true,                    // без повтора надпись уходит с концом видео
+    dur: num(m.dur, 0, 86400, 0),             // длина видео, с; 0 — не знаем
+  };
+}
+
 /** Надпись из файла, из истории или по сети приводим к одному виду. */
 export function normalizeCue(c) {
   c = c && typeof c === "object" ? c : {};
@@ -68,11 +85,17 @@ export function normalizeCue(c) {
     pos: FREE.has(look) && p && Number.isFinite(p.x) && Number.isFinite(p.y)
       ? { x: num(p.x, 0, 100, 50), y: num(p.y, 0, 100, 50) } : null,
     style: normalizeStyle(c.style),
+    media: normalizeMedia(c.media),
   };
 }
 
+/** Видео без повтора: надпись держится, пока оно идёт. */
+export const tillEnd = (c) => !!c.media.src && isVideo(c.media.src) && !c.media.loop;
+
 /** Есть ли что показывать: у главы хватит и строки сверху. */
 export const hasText = (c) => !!(c.text.trim() || (c.look === "chapter" && c.kick.trim()));
+/** Есть ли что показать: текст, картинка или видео. */
+export const hasContent = (c) => hasText(c) || !!c.media.src;
 
 /** Время надписи. Считают одинаково у ГМа и у игроков, поэтому по сети не ходит. */
 export function timing(cue) {
@@ -88,8 +111,12 @@ export function timing(cue) {
   } else if (step) step = Math.min(step, LONGEST / Math.max(1, parts));
   const appear = lead + step * Math.max(0, parts - 1) + dur;
   // «По длине текста»: читают с ~18 знаков в секунду, и часть уже прочли, пока текст появлялся
-  const hold = cue.hold === 0 ? Infinity : cue.hold === "auto" ? Math.max(3000, 1500 + chars * 55 - appear / 2) : cue.hold * 1000;
-  return { anim, lead, step, dur, appear, total: appear + hold };
+  // Картинку разглядывают дольше, чем читают короткую подпись к ней
+  const auto = Math.max(cue.media.src ? 8000 : 3000, 1500 + chars * 55 - appear / 2);
+  const hold = cue.hold === 0 ? Infinity : cue.hold === "auto" ? auto : cue.hold * 1000;
+  // Видео без повтора: до его конца, длина неизвестна — пока не кончится у игроков
+  const total = tillEnd(cue) ? (cue.media.dur ? Math.max(appear, cue.media.dur * 1000) : Infinity) : appear + hold;
+  return { anim, lead, step, dur, appear, total };
 }
 
 /** Какую заготовку показать по горячей клавише: выбранную, иначе следующую непоказанную. */

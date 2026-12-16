@@ -1,7 +1,7 @@
 /** Нарратор: окно ГМа. Текст, экран с предпросмотром и, по желанию, боковая панель со сценарием и историей. */
 
-import { ALIGN, ANIM_IN, ANIM_OUT, EFFECTS, FONTS, FREE, LOOKS, SIGNS, TONES, hasText, migrateHistory, moveCue, normalizeCue, pickCue } from "./logic.mjs";
-import { buildItem, fitItem } from "./screen.mjs";
+import { ALIGN, ANIM_IN, ANIM_OUT, EFFECTS, FITS, FONTS, FREE, LOOKS, SIGNS, TONES, hasContent, isVideo, migrateHistory, moveCue, normalizeCue, pickCue, tillEnd } from "./logic.mjs";
+import { buildItem, buildMedia, fitItem } from "./screen.mjs";
 import { actorArt, figure } from "./art.mjs";
 import { dressFx, startFx } from "./fx.mjs";
 import { signIcon, skyColors } from "./sky.mjs";
@@ -18,6 +18,8 @@ const brief = (t, n = 5) => {
   const w = t.trim().split(/\s+/);
   return w.length > n + 1 ? `${w.slice(0, n).join(" ").replace(/[.,;:]$/, "")}…` : t;
 };
+const fileName = (src) => decodeURIComponent(String(src).split(/[\\/]/).pop().split("?")[0]);
+const clock = (sec) => { const s = Math.round(sec); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const W_MAIN = 1130, W_SIDE = 290, HEIGHT = 715, W_MIN = 700, H_MIN = 400, MAX_HISTORY = 50;
 
 export class NarratorApp extends foundry.applications.api.ApplicationV2 {
@@ -34,6 +36,7 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
     this.side = memo.side === true;
     this.sideWidth = 0;                    // сколько ширины окна сейчас занимает панель сценария
     this.tab = memo.tab === "history" ? "history" : "script";
+    this.etab = memo.etab === "media" ? "media" : "text"; // вкладка полей: надпись или картинка и видео
     this.scriptId = memo.script ?? null;
     this.cueId = memo.cue ?? null;         // выбранная надпись сценария; null — быстрая надпись
     this.draft = normalizeCue(memo.draft); // быстрая надпись: переживает закрытие окна и F5
@@ -186,7 +189,7 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
   }
 
   #memo() {
-    store.writeMemo({ side: this.side, tab: this.tab, script: this.scriptId, cue: this.cueId, draft: normalizeCue(this.draft) });
+    store.writeMemo({ side: this.side, tab: this.tab, etab: this.etab, script: this.scriptId, cue: this.cueId, draft: normalizeCue(this.draft) });
   }
 
   /** Файл переписал другой ГМ. */
@@ -206,8 +209,15 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
   drawStage(play = false) {
     const stage = this.$(".ntr-stage"), { cue } = this;
     if (!stage) return;
-    const item = buildItem(cue, { play });
-    stage.replaceChildren(item);
+    const item = buildItem(cue, { play, media: false });
+    const key = cue.media.src && `${cue.media.src}|${cue.media.fit}`;
+    if ((this.stageMedia?.key ?? "") !== key || (key && !this.stageMedia.el.isConnected)) {
+      stage.querySelector(".ntr-media")?.remove();
+      this.stageMedia = key ? { key, el: buildMedia(cue.media, { as: "preview" }) } : null;
+      if (key) stage.prepend(this.stageMedia.el);
+    }
+    stage.querySelector(".ntr-item")?.remove(); // видео под надписью не трогаем: оно бы начиналось заново
+    stage.append(item);
     fitItem(item, cue);
     const free = FREE.has(cue.look);
     stage.classList.toggle("ntr-movable", free);
@@ -215,9 +225,10 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
   }
 
   #thumb(cue, sample) {
-    const box = document.createElement("div"), item = buildItem({ ...cue, text: sample });
+    const box = document.createElement("div"), item = buildItem({ ...cue, text: sample }, { media: false });
     item.classList.add("ntr-mini");
     box.className = "ntr-thumb";
+    if (cue.media.src) box.append(buildMedia(cue.media, { as: "thumb" }));
     box.append(item);
     return box;
   }
@@ -282,13 +293,17 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
     if (!root) return;
     const c = this.cue, cues = this.script?.cues ?? [], at = this.cueId ? cues.findIndex((x) => x.id === this.cueId) : -1;
     const scroll = root.querySelector(".ntr-fields")?.scrollTop ?? 0;
+    const etab = (id, icon, label) => `<button type="button" data-do="etab" data-v="${id}" aria-pressed="${this.etab === id}">${ico(icon)}${label}</button>`;
+    const mark = c.media.src ? ` <b class="ntr-dot" aria-hidden="true"></b>` : "";
     root.innerHTML = `
+      <nav class="ntr-tabs ntr-etabs">${etab("text", "font", L("TabText"))}${etab("media", "photo-film", L("TabMedia") + mark)}</nav>
       <div class="ntr-fields">
         <div class="ntr-head">
           <button type="button" class="ntr-btn" data-do="side" aria-pressed="${this.side}">${ico("list-ol")}${L("Script")}</button>
           ${at >= 0 ? `<span>${LF("CueNum", { n: at + 1, of: cues.length })}</span>`
             : `<button type="button" class="ntr-btn" data-do="to-script" data-tooltip="${L("ToScriptHint")}">${ico("plus")}${L("ToScript")}</button>`}
         </div>
+        ${this.etab === "media" ? this.#mediaFields(c.media) : `
         ${c.look === "chapter" ? `<label class="ntr-f"><span>${L("Kick")}</span><input type="text" data-f="kick" maxlength="300" value="${esc(c.kick)}"></label>${this.#skyFields(c.style)}` : ""}
         ${c.look === "line" ? `<div class="ntr-f"><span>${L("Speaker")}</span><div class="ntr-who-row">
           <button type="button" class="ntr-face" data-do="face" data-tooltip="${L("FaceHint")}">${ico(c.img ? "image" : "user-plus")}</button>
@@ -296,18 +311,68 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
           <button type="button" class="ntr-btn" data-do="from-token">${ico("bullseye")}${L("FromToken")}</button></div></div></div>` : ""}
         <label class="ntr-f"><span>${L("Text")}</span><textarea data-f="text" maxlength="5000" placeholder="${L("TextPlaceholder")}">${esc(c.text)}</textarea></label>
         <div class="ntr-f"><span>${L("To")}</span><div class="ntr-to"></div></div>
-        <div class="ntr-f"><span>${L("Hold")}</span><div class="ntr-seg">
+        <div class="ntr-f"><span>${L("Hold")}</span>${tillEnd(c) ? `<p class="ntr-note">${ico("film")}${c.media.dur ? LF("HoldVideoLen", { len: clock(c.media.dur) }) : L("HoldVideo")}</p>` : `<div class="ntr-seg">
           <button type="button" data-do="hold" data-v="auto" aria-pressed="${c.hold === "auto"}">${L("HoldAuto")}</button>
           <label class="${c.hold > 0 ? "on" : ""}"><input type="number" data-f="hold" min="1" max="600" value="${c.hold > 0 ? c.hold : ""}" placeholder="10">${L("Sec")}</label>
-          <button type="button" data-do="hold" data-v="0" aria-pressed="${c.hold === 0}">${L("HoldKeep")}</button></div></div>
+          <button type="button" data-do="hold" data-v="0" aria-pressed="${c.hold === 0}">${L("HoldKeep")}</button></div>`}</div>
         <button type="button" class="ntr-btn ntr-tune" data-do="tune" aria-expanded="${this.tune}">${ico("sliders")}${L("Tune")}${ico(this.tune ? "chevron-up" : "chevron-down")}</button>
-        ${this.tune ? this.#tuning(c) : ""}
+        ${this.tune ? this.#tuning(c) : ""}`}
       </div>
       <div class="ntr-act"><button type="button" class="ntr-btn ntr-send" data-do="send">${ico("play")}<span></span></button>
         <button type="button" class="ntr-btn" data-do="clear" data-tooltip="${L("ClearHint")}">${L("Clear")}</button></div>`;
     root.querySelector(".ntr-fields").scrollTop = scroll;
-    this.drawTargets();
+    if (this.etab === "media") this.$(".ntr-send span").textContent = c.to.length ? LF("SendTo", { who: this.#names(c.to) }) : L("Send");
+    else this.drawTargets();
     this.#drawFace();
+  }
+
+  /** Вкладка «Картинка и видео». */
+  #mediaFields(m) {
+    const video = isVideo(m.src);
+    const thumb = m.src ? `${ico(video ? "film" : "image")}<span class="ntr-x" data-do="media-del" data-tooltip="${L("Delete")}">${ico("xmark")}</span>` : ico("plus");
+    return `<div class="ntr-f"><span>${L("Media")}</span><div class="ntr-who-row">
+        <button type="button" class="ntr-face ntr-media-face" data-do="media-browse" data-tooltip="${L("MediaHint")}">${thumb}</button>
+        <div><input type="text" data-m="src" maxlength="2000" value="${esc(m.src)}" placeholder="${L("MediaPath")}" aria-label="${L("Media")}">
+        <button type="button" class="ntr-btn" data-do="media-browse">${ico("folder-open")}${L("MediaBrowse")}</button></div></div></div>
+      ${m.src ? `<div class="ntr-f"><span>${L("Fit")}</span><div class="ntr-seg">${FITS.map((f) =>
+        `<button type="button" data-do="fit" data-v="${f}" aria-pressed="${m.fit === f}" data-tooltip="${L(`Fits.${f}Hint`)}">${L(`Fits.${f}`)}</button>`).join("")}</div></div>` : ""}
+      ${video ? `<div class="ntr-tuning">
+        <label>${L("Volume")}<span class="ntr-range"><input type="range" data-m="vol" min="0" max="100" step="5" value="${m.vol}"><output>${m.vol}%</output></span></label>
+        <label class="ntr-check"><input type="checkbox" data-m="loop"${m.loop ? " checked" : ""}>${L("Loop")}</label></div>
+        <p class="ntr-note">${L(m.loop ? "LoopOn" : "LoopOff")}</p>` : ""}`;
+  }
+
+  /** Картинка или видео: миниатюра в поле. */
+  async #drawMediaFace() {
+    const el = this.$(".ntr-media-face"), { media } = this.cue;
+    if (!el || !media.src) return;
+    const box = buildMedia({ ...media, fit: "cover" }, { as: "thumb" });
+    el.prepend(box);
+    await box.ready;
+    const pic = box.querySelector(".ntr-pic"), shown = pic.naturalWidth > 0 || pic.readyState >= 2;
+    if (!shown) box.remove(); // файла нет — остаётся значок
+    else if (el.isConnected && this.cue.media.src === media.src) el.querySelector(":scope > i")?.remove();
+  }
+
+  /** Новый файл: узнать длину видео, перерисовать поля и экран. */
+  async #setMedia(src) {
+    const m = this.cue.media;
+    const want = m.src = String(src ?? "").trim().slice(0, 2000);
+    m.dur = 0;
+    this.#touch(); this.drawEdit(); this.drawStage();
+    if (!isVideo(m.src)) return;
+    const v = document.createElement("video");
+    v.preload = "metadata";
+    const dur = await new Promise((ok) => {
+      v.onloadedmetadata = () => ok(v.duration);
+      v.onerror = () => ok(0);
+      v.src = m.src;
+    });
+    v.removeAttribute("src"); v.load();
+    if (this.cue.media !== m || m.src !== want) return; // пока ждали, выбрали другое
+    m.dur = Number.isFinite(dur) ? Math.round(dur * 10) / 10 : 0;
+    this.#touch();
+    if (!document.activeElement?.matches(".ntr-edit :is(textarea, input[type=text])")) this.drawEdit(); // не выбивать из поля
   }
 
   /** Рисунок главы: знак и цвет. */
@@ -336,7 +401,8 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
   }
 
   async #drawFace() {
-    const el = this.$(".ntr-face"), src = this.cue.img;
+    this.#drawMediaFace();
+    const el = this.$(".ntr-face:not(.ntr-media-face)"), src = this.cue.img;
     if (!el || !src) return;
     const f = await figure(src);
     if (f && el.isConnected && this.cue.img === src) {
@@ -379,6 +445,7 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
         <div class="ntr-row ntr-quick" role="button" tabindex="0" data-do="cue" data-id="" aria-pressed="${!this.cueId}">${ico("bolt")}${L("Quick")}</div>
         ${script?.cues.length ? "" : `<p class="ntr-empty">${L("ScriptEmpty")}</p>`}</div>
       <div class="ntr-side-foot"><button type="button" class="ntr-btn" data-do="cue-new">${ico("plus")}${L("CueNew")}</button>
+        <button type="button" class="ntr-btn ntr-icon" data-do="cue-media" data-tooltip="${L("CueMediaHint")}" aria-label="${L("CueMediaHint")}">${ico("photo-film")}</button>
         ${script?.cues.some((c) => c.shown) ? `<button type="button" class="ntr-btn" data-do="rewind" data-tooltip="${L("RewindHint")}">${ico("backward-step")}${L("Rewind")}</button>` : ""}</div>`}`;
     const list = root.querySelector(".ntr-list");
     if (this.tab === "history") list.append(...this.history.map((c, i) => this.#row(c, { act: "history", id: i })).reverse());
@@ -392,9 +459,11 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
     row.dataset.do = act; row.dataset.id = id;
     row.role = "button"; row.tabIndex = 0;
     if (act === "cue") { row.dataset.cue = id; row.draggable = true; row.setAttribute("aria-pressed", id === this.cueId); }
-    const label = [shown ? L("Shown") : L(`Looks.${c.look}`), c.to.length ? this.#names(c.to) : ""].filter(Boolean).join(" · ");
+    const kind = c.media.src && !c.text.trim() && !(c.look === "chapter" && c.kick.trim()) ? L(isVideo(c.media.src) ? "Video" : "Picture") : L(`Looks.${c.look}`);
+    const label = [shown ? L("Shown") : kind, c.to.length ? this.#names(c.to) : ""].filter(Boolean).join(" · ");
     row.append(this.#thumb(c, brief(c.text)));
-    row.insertAdjacentHTML("beforeend", `<span><b>${esc(c.text || c.kick || L("NoText"))}</b><small>${shown ? ico("check") : ""}${esc(label)}</small></span>
+    const icon = shown ? ico("check") : c.media.src ? ico(isVideo(c.media.src) ? "film" : "image") : "";
+    row.insertAdjacentHTML("beforeend", `<span><b>${esc(c.text || c.kick || (c.media.src ? fileName(c.media.src) : L("NoText")))}</b><small>${icon}${esc(label)}</small></span>
       <button type="button" class="ntr-x" data-do="${act}-del" data-id="${esc(id)}" data-tooltip="${L("Delete")}">${ico("xmark")}</button>`);
     return row;
   }
@@ -412,6 +481,11 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
       case "tune": this.tune = !this.tune; this.drawEdit(); break;
       case "side": this.side = !this.side; this.#memo(); this.#resize(); this.#redraw(); break;
       case "tab": this.tab = v; this.#memo(); this.drawSide(); break;
+      case "etab": this.etab = v; this.#memo(); this.drawEdit(); break;
+      case "media-browse": this.#browseMedia(); break;
+      case "media-del": e.stopPropagation(); this.#setMedia(""); break;
+      case "fit": c.media.fit = v; this.#touch(); this.drawEdit(); this.drawStage(); break;
+      case "cue-media": this.#addCue(null); this.etab = "media"; this.#memo(); this.drawEdit(); this.#browseMedia(); break;
       case "hold": c.hold = v === "0" ? 0 : "auto"; this.#touch(); this.drawEdit(); break;
       case "uncolor": c.style[v] = ""; this.#touch(); this.drawEdit(); this.drawStage(); break;
       case "fx": c.style.fx = v; this.#touch(); this.drawFx(); this.drawStage(true); break;
@@ -444,6 +518,12 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
     const { f, s } = e.target.dataset, c = this.cue, v = e.target.value;
     if (f === "text" || f === "kick" || f === "name") c[f] = v;
     else if (f === "over") c.over = e.target.checked;
+    else if (e.target.dataset.m === "vol") {
+      c.media.vol = normalizeCue({ media: { vol: +v } }).media.vol;
+      e.target.parentElement.querySelector("output").textContent = `${c.media.vol}%`;
+      this.#touch();
+      return;
+    }
     else if (f === "hold") {
       c.hold = v === "" ? "auto" : Math.max(1, normalizeCue({ hold: +v }).hold);
       e.target.parentElement.classList.toggle("on", c.hold > 0);
@@ -461,6 +541,9 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
   #change(e) {
     if ("scripts" in e.target.dataset) { this.flush(); this.scriptId = e.target.value; this.#pick(null); this.#redraw(); }
     if (e.target.type === "color") this.drawEdit(); // у своего цвета есть кнопка сброса
+    const { m } = e.target.dataset;
+    if (m === "src") this.#setMedia(e.target.value);
+    if (m === "loop") { this.cue.media.loop = e.target.checked; this.#touch(); this.drawEdit(); }
   }
 
   #toggleTarget(id) {
@@ -479,7 +562,7 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
   send() {
     this.flush();
     const cue = normalizeCue(this.cue);
-    if (!hasText(cue)) { ui.notifications.warn(L("EnterText")); return; }
+    if (!hasContent(cue)) { ui.notifications.warn(L("EnterText")); return; }
     this.history.push(cue);
     if (this.history.length > MAX_HISTORY) this.history.shift();
     store.writeHistory(this.history);
@@ -512,7 +595,7 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
   }
 
   #addCue(from) {
-    if (from && !hasText(from)) { ui.notifications.warn(L("EnterText")); return; }
+    if (from && !hasContent(from)) { ui.notifications.warn(L("EnterText")); return; }
     this.flush();
     if (!this.script) { // первый сценарий заводится сам
       const id = store.newId(), name = L("ScriptFirst");
@@ -522,7 +605,7 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
     const id = store.newId(), sid = this.script.id, cue = normalizeCue(from);
     store.update((d) => { d.scripts.find((s) => s.id === sid)?.cues.push({ id, shown: false, ...structuredClone(cue) }); });
     if (from) { // быстрая надпись ушла в сценарий — поле свободно для следующей
-      this.draft = this.cue = normalizeCue({ ...cue, text: "" });
+      this.draft = this.cue = normalizeCue({ ...cue, text: "", media: {} });
       this.#memo();
       if (!this.side) ui.notifications.info(LF("ToScriptDone", { name: this.script.name }));
     } else this.#pick(id);
@@ -533,7 +616,7 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
 
   async #deleteCue(id) {
     const sid = this.script?.id, c = this.script?.cues.find((x) => x.id === id);
-    if (!c || (hasText(c) && !await this.#confirm(LF("CueDelete", { text: brief(c.text || c.kick, 8) })))) return;
+    if (!c || (hasContent(c) && !await this.#confirm(LF("CueDelete", { text: brief(c.text || c.kick || fileName(c.media.src), 8) })))) return;
     if (this.cueId === id) { this.dirty = false; this.#pick(null); }
     store.update((d) => {
       const s = d.scripts.find((x) => x.id === sid);
@@ -596,6 +679,11 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
     this.#speak({ name: t.name, img: actorArt(t.actor, t) });
   }
 
+  #browseMedia() {
+    const FP = foundry.applications.apps.FilePicker.implementation;
+    new FP({ type: "imagevideo", current: this.cue.media.src, callback: (path) => this.#setMedia(path) }).browse();
+  }
+
   #browseFace() {
     const FP = foundry.applications.apps.FilePicker.implementation;
     new FP({ type: "image", current: this.cue.img, callback: (path) => this.#speak({ img: path }) }).browse();
@@ -612,6 +700,12 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
       return;
     }
     const drop = foundry.applications.ux.TextEditor.implementation.getDragEventData(e);
+    const src = drop?.type === "Tile" && typeof drop.texture?.src === "string" ? drop.texture.src : ""; // файл из обзора файлов ядра
+    if (src && (isVideo(src) || /\.(apng|avif|bmp|gif|jpe?g|png|svg|tiff|webp)(\?.*)?$/i.test(src))) {
+      this.etab = "media"; this.#memo();
+      this.#setMedia(src);
+      return;
+    }
     if (drop?.type !== "Actor") return;
     const actor = await fromUuid(drop.uuid);
     if (actor) this.#speak({ name: actor.name, img: actorArt(actor) });

@@ -1,10 +1,12 @@
 /** Нарратор: что сейчас на экранах. ГМ показывает и убирает, игроки принимают. */
 
-import { afterCue, hasText, normalizeCue, timing } from "./logic.mjs";
+import { afterCue, hasContent, normalizeCue, timing } from "./logic.mjs";
 import { hideAll, showCue } from "./screen.mjs";
 import * as store from "./store.mjs";
 
 const CHANNEL = "module.burn-cinema"; // единый канал контейнера
+/** Столько ждём, пока картинка или видео загрузятся у всех: потом старт разом, по часам сервера. */
+const MEDIA_LEAD = 2000;
 
 /** Показанное этим ГМом: для пометки в окне и для игрока, который зашёл посреди показа. */
 let live = [];
@@ -30,12 +32,13 @@ export const liveCue = () => alive().at(-1)?.cue ?? null;
 /** Показать надпись. false — показывать нечего. */
 export function sendCue(raw) {
   const cue = normalizeCue(raw);
-  if (!hasText(cue)) { ui.notifications.warn(game.i18n.localize("NARRATOR.EnterText")); return false; }
+  if (!hasContent(cue)) { ui.notifications.warn(game.i18n.localize("NARRATOR.EnterText")); return false; }
   // Надпись сменяет прежнюю только у тех, кому послана.
   if (!cue.over) live = live.filter((l) => !everyone(cue) && (everyone(l.cue) || l.cue.to.some((id) => !cue.to.includes(id))));
-  live.push({ cue, until: Date.now() + timing(cue).total });
-  game.socket.emit(CHANNEL, { type: "narrator.show", cue }, everyone(cue) ? {} : { recipients: cue.to });
-  showCue(cue); // своё сообщение ГМу не приходит
+  const lead = cue.media.src ? MEDIA_LEAD : 0, start = game.time.serverTime + lead;
+  live.push({ cue, start, until: Date.now() + lead + timing(cue).total });
+  game.socket.emit(CHANNEL, { type: "narrator.show", cue, start }, everyone(cue) ? {} : { recipients: cue.to });
+  showCue(cue, { start }); // своё сообщение ГМу не приходит
   changed();
   return true;
 }
@@ -70,13 +73,14 @@ export function listen(storeChanged) {
       case "narrator.hello":
         if (game.user.isGM) alive().filter((l) => everyone(l.cue) || l.cue.to.includes(senderId)).forEach((l, i) => {
           const rest = l.until === Infinity ? null : l.until - Date.now();
-          game.socket.emit(CHANNEL, { type: "narrator.show", cue: { ...l.cue, over: i > 0 }, rest }, { recipients: [senderId] });
+          game.socket.emit(CHANNEL, { type: "narrator.show", cue: { ...l.cue, over: i > 0 }, rest, start: l.start }, { recipients: [senderId] });
         });
         break;
       case "narrator.show": {
         if (!fromGM) return;
         const cue = normalizeCue(msg.cue);
-        if (!cue.to.length || cue.to.includes(game.user.id)) showCue(cue, "rest" in msg ? { rest: msg.rest } : {});
+        const start = Number.isFinite(msg.start) ? msg.start : game.time.serverTime;
+        if (!cue.to.length || cue.to.includes(game.user.id)) showCue(cue, "rest" in msg ? { rest: msg.rest, start } : { start });
         break;
       }
       case "narrator.hide":

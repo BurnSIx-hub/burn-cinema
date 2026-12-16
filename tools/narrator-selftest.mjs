@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "narrator");
 
 export async function runNarratorTests(check) {
-  const { LOOKS, ANIM_IN, ANIM_OUT, ALIGN, EFFECTS, SIGNS, TONES, afterCue, filePrefix, hasText, isWorldFile, migrateHistory, moveCue, normalizeCue, normalizeStore, pickCue, timing } =
+  const { LOOKS, ANIM_IN, ANIM_OUT, ALIGN, EFFECTS, FITS, SIGNS, TONES, afterCue, filePrefix, hasContent, hasText, isVideo, isWorldFile, migrateHistory, moveCue, normalizeCue, normalizeStore, pickCue, tillEnd, timing } =
     await import(pathToFileURL(join(root, "scripts/logic.mjs")).href);
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -18,7 +18,8 @@ export async function runNarratorTests(check) {
   const empty = normalizeCue(null);
   check("нарратор: пустая надпись — рассказчик, всем, время само", empty.look === "narrator" && empty.hold === "auto" && !empty.to.length && !hasText(empty));
   check("нарратор: приведённое не меняется повторно", LOOKS.every((look) => {
-    const c = normalizeCue({ look, text: "а", to: ["u"], hold: 7, over: true, pos: { x: 10, y: 20 }, style: { font: "Caveat", size: 130, color: "#aabbcc", inSec: 2, animIn: "type" } });
+    const c = normalizeCue({ look, text: "а", to: ["u"], hold: 7, over: true, pos: { x: 10, y: 20 }, style: { font: "Caveat", size: 130, color: "#aabbcc", inSec: 2, animIn: "type" },
+      media: { src: "a/b.webm", fit: "frame", vol: 35, loop: true, dur: 12.5 } });
     return same(c, normalizeCue(c));
   }));
   const bad = normalizeCue({ look: "x", text: 5, to: ["a", "a", 3], hold: "ой", pos: { x: 1, y: 1 }, style: { font: "x;}", color: "red", size: 9999, width: -5, animIn: "boom", inSec: "" } });
@@ -26,6 +27,16 @@ export async function runNarratorTests(check) {
     && bad.style.font === "" && bad.style.color === "" && bad.style.size === 250 && bad.style.width === 20 && bad.style.animIn === "" && bad.style.inSec === null, JSON.stringify(bad));
   check("нарратор: 0 — пока не уберут, место не уходит за экран", normalizeCue({ hold: 0 }).hold === 0 && same(normalizeCue({ look: "letter", pos: { x: -9, y: 300 } }).pos, { x: 0, y: 100 }));
   check("нарратор: главе хватает строки сверху", hasText(normalizeCue({ look: "chapter", kick: "Глава" })) && !hasText(normalizeCue({ look: "plain", kick: "Глава", text: " \n" })));
+
+  // Картинка и видео
+  const md = (m) => normalizeCue({ media: m }).media;
+  check("нарратор: без картинки — пусто, во весь экран, 80%", same(empty.media, { src: "", fit: "cover", vol: 80, loop: false, dur: 0 }));
+  check("нарратор: мусор в картинке чинится", same(md({ src: 5, fit: "boom", vol: 900, loop: "да", dur: -3 }), { src: "", fit: "cover", vol: 100, loop: false, dur: 0 })
+    && md({ vol: -1 }).vol === 0 && md({ src: "x".repeat(3000) }).src.length === 2000 && FITS.every((f) => md({ fit: f }).fit === f));
+  check("нарратор: одна картинка — уже есть что показать", hasContent(normalizeCue({ media: { src: "a.webp" } })) && !hasText(normalizeCue({ media: { src: "a.webp" } })) && !hasContent(empty));
+  check("нарратор: видео по расширению", isVideo("a/b.webm") && isVideo("B.MP4?x=1") && isVideo("c.m4v") && !isVideo("a.webp") && !isVideo("webm.png") && !isVideo(""));
+  check("нарратор: до конца — только видео без повтора", tillEnd(normalizeCue({ media: { src: "a.webm" } })) && !tillEnd(normalizeCue({ media: { src: "a.webm", loop: true } }))
+    && !tillEnd(normalizeCue({ media: { src: "a.webp" } })) && !tillEnd(empty));
 
   const sky = normalizeCue({ look: "chapter", style: { sign: "moon", tone: "ice" } }).style;
   check("нарратор: знак и цвет главы", sky.sign === "moon" && sky.tone === "ice" && bad.style.sign === SIGNS[0] && bad.style.tone === TONES[0]
@@ -49,6 +60,10 @@ export async function runNarratorTests(check) {
   const own = t({ text: "раз два три четыре", style: { inSec: 4 } });
   check("нарратор: своё время появления", Math.abs(own.appear - own.lead - 4000) < 1, JSON.stringify(own));
   check("нарратор: длинный текст держится дольше", t({ text: "слово ".repeat(60) }).total > t({ text: "слово ".repeat(10) }).total);
+  check("нарратор: картинку держит не меньше 8 с", t({ media: { src: "a.webp" } }).total >= 8000 && t({ text: "а", media: { src: "a.webp" }, hold: 2 }).total < 8000);
+  const vid = t({ text: "раз", media: { src: "a.webm", dur: 42 } });
+  check("нарратор: видео без повтора — до его конца", vid.total === 42000 && t({ media: { src: "a.webm" } }).total === Infinity && t({ text: "слово ".repeat(200), media: { src: "a.webm", dur: 1 }, style: { animIn: "type" } }).total > 1000);
+  check("нарратор: видео по кругу — как задано", t({ text: "а", media: { src: "a.webm", loop: true, dur: 42 }, hold: 5 }).total < 10000 && t({ media: { src: "a.webm", loop: true }, hold: 0 }).total === Infinity);
   check("нарратор: «сразу» — без ожидания подложки", t({ look: "letter", text: "раз два", style: { animIn: "instant" } }).appear === 0);
 
   // Сценарий
@@ -81,11 +96,11 @@ export async function runNarratorTests(check) {
 
   // Строки: языки совпадают, всё названное в коде есть, лишнего нет
   const lang = (f) => JSON.parse(readFileSync(join(root, "lang", f), "utf8"));
-  const ru = lang("ru.json"), en = lang("en.json");
-  check("нарратор: ключи ru и en совпадают", same(Object.keys(ru), Object.keys(en)));
+  const ru = lang("ru.json"), en = lang("en.json"), es = lang("es.json");
+  check("нарратор: ключи ru, en и es совпадают", same(Object.keys(ru), Object.keys(en)) && same(Object.keys(ru), Object.keys(es)));
   const code = readdirSync(join(root, "scripts")).map((f) => readFileSync(join(root, "scripts", f), "utf8")).join("\n");
   const used = new Set([...code.matchAll(/(?:\bLF?\(|tool\("[\w-]+", "[\w-]+", |NARRATOR\.)"?([A-Z]\w+)"?/g)].map((m) => `NARRATOR.${m[1]}`));
-  for (const [list, pre] of [[LOOKS, "Looks"], [LOOKS, "Samples"], [[...ANIM_IN, ...ANIM_OUT], "Anim"], [ALIGN, "Aligns"], [SIGNS, "Signs"], [TONES, "Tones"], [EFFECTS, "Effects"], [["narratorNext", "narratorHide", "narratorNextHint", "narratorHideHint"], "Keys"]]) {
+  for (const [list, pre] of [[LOOKS, "Looks"], [LOOKS, "Samples"], [[...ANIM_IN, ...ANIM_OUT], "Anim"], [ALIGN, "Aligns"], [SIGNS, "Signs"], [TONES, "Tones"], [EFFECTS, "Effects"], [[...FITS, ...FITS.map((f) => `${f}Hint`)], "Fits"], [["narratorNext", "narratorHide", "narratorNextHint", "narratorHideHint"], "Keys"]]) {
     for (const k of list) used.add(`NARRATOR.${pre}.${k}`);
   }
   for (const m of code.matchAll(/\? "(\w+)" : "(\w+)"\)/g)) { used.add(`NARRATOR.${m[1]}`); used.add(`NARRATOR.${m[2]}`); }

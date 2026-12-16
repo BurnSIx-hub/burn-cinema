@@ -1,6 +1,6 @@
 /** Нарратор: сборка надписи и показ поверх экрана. Одна и та же сборка — на экране, в предпросмотре и в плитках. */
 
-import { FREE, timing } from "./logic.mjs";
+import { FREE, hasText, isVideo, tillEnd, timing } from "./logic.mjs";
 import { figure } from "./art.mjs";
 import { dressFx, startFx } from "./fx.mjs";
 import { buildSky, playSky, skyColors, unwindSky } from "./sky.mjs";
@@ -35,12 +35,48 @@ function split(el, text, byLetter) {
 }
 
 /**
- * @param {object} cue — приведённая надпись (normalizeCue)
- * @param {{play?: boolean}} [o] play — с анимацией появления
+ * Картинка или видео за надписью. ready — загрузилось (или не вышло).
+ * @param {object} m — cue.media
+ * @param {{as?: "screen"|"preview"|"thumb"}} [o] preview — без звука и по кругу; thumb — только первый кадр
  */
-export function buildItem(cue, { play = false } = {}) {
+export function buildMedia(m, { as = "screen" } = {}) {
+  const box = div(`ntr-media ntr-fit-${m.fit}`);
+  if (m.fit === "frame") box.append(div("ntr-veil"));
+  const video = isVideo(m.src), pic = document.createElement(video ? "video" : "img");
+  pic.className = "ntr-pic";
+  const size = (w, h) => { if (w && h) pic.style.setProperty("--ar", w / h); };
+  if (video) {
+    Object.assign(pic, { muted: true, playsInline: true, preload: as === "thumb" ? "metadata" : "auto", loop: as === "preview" || m.loop, autoplay: as === "preview" });
+    box.ready = new Promise((ok) => {
+      pic.addEventListener("loadeddata", ok, { once: true });
+      pic.addEventListener("error", ok, { once: true });
+    });
+    pic.addEventListener("loadedmetadata", () => size(pic.videoWidth, pic.videoHeight), { once: true });
+    pic.src = as === "thumb" ? `${m.src}#t=0.1` : m.src;
+  } else {
+    pic.alt = "";
+    if (as === "thumb") pic.loading = "lazy";
+    pic.src = m.src;
+    box.ready = pic.decode().then(() => size(pic.naturalWidth, pic.naturalHeight), () => {});
+  }
+  box.append(pic);
+  return box;
+}
+
+/**
+ * @param {object} cue — приведённая надпись (normalizeCue)
+ * @param {{play?: boolean, media?: boolean}} [o] play — с анимацией появления; media — с картинкой или видео
+ */
+export function buildItem(cue, { play = false, media = true } = {}) {
   const { look, style: s } = cue, t = timing(cue);
   const item = div(`ntr-item ntr-${look}`);
+  const waits = [];
+  if (media && cue.media.src) {
+    const m = buildMedia(cue.media);
+    item.append(m);
+    waits.push(m.ready);
+  }
+  if (!hasText(cue)) item.classList.add("ntr-bare"); // одна картинка: без подложки под текст
   const set = (k, v) => item.style.setProperty(k, v);
   set("--s", s.size / 100);
 
@@ -63,12 +99,12 @@ export function buildItem(cue, { play = false } = {}) {
       const img = document.createElement("img");
       img.className = "ntr-who"; img.alt = "";
       item.append(img);
-      item.ready = figure(cue.img).then(async (f) => {
+      waits.push(figure(cue.img).then(async (f) => {
         if (!f) { img.remove(); item.classList.add("ntr-alone"); return; }
         img.classList.toggle("ntr-box", f.box);
         img.src = f.url;
         try { await img.decode(); } catch { /* покажется, когда загрузится */ }
-      });
+      }));
     } else item.classList.add("ntr-alone");
     if (cue.name.trim()) cap.append(div("ntr-name", cue.name));
     cap.append(text);
@@ -82,6 +118,7 @@ export function buildItem(cue, { play = false } = {}) {
   if (s.width && look !== "line" && look !== "letter") set("--w", `${s.width}%`);
   if (cue.pos) { set("--x", `${cue.pos.x}%`); set("--y", `${cue.pos.y}%`); }
 
+  if (waits.length) item.ready = Promise.all(waits);
   if (play && t.anim !== "instant") {
     item.classList.add("ntr-play", `ntr-in-${t.anim}`);
     set("--lead", `${t.lead}ms`); set("--step", `${t.step}ms`); set("--dur", `${t.dur}ms`);
@@ -125,12 +162,33 @@ function overlay() {
   return el;
 }
 
+/** Видео замолкает и отпускает файл: снятое со страницы оно бы ещё играло. */
+function drop(item) {
+  for (const v of item.querySelectorAll("video")) { v.pause(); v.removeAttribute("src"); v.load(); }
+  item.remove();
+}
+
+/** Звук видео затихает вместе с надписью. */
+function quiet(item, ms) {
+  const v = item.querySelector("video");
+  if (!v || v.muted || !v.volume) return;
+  const from = v.volume, t0 = performance.now();
+  const step = () => {
+    if (!v.isConnected) return;
+    const k = Math.min(1, (performance.now() - t0) / ms);
+    v.volume = from * (1 - k);
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
 function leave(item, ms) {
   if (item.leaving) return;
   item.leaving = true;
   clearTimeout(item.timer);
   const out = item.dataset.out;
-  if (out === "instant") { item.remove(); return; }
+  if (out === "instant") { drop(item); return; }
+  quiet(item, ms);
   const fx = !!item.fx;
   if (fx) ms = item.fx.leave(ms);
   const move = { scale: "scale(.82)", top: "translateY(-6cqh)", bottom: "translateY(6cqh)" }[out];
@@ -138,7 +196,7 @@ function leave(item, ms) {
   const sky = out === "fade" && item.classList.contains("ntr-chapter");
   if (sky) unwindSky(item, ms); // подложка ждёт, пока смотаются линии
   const a = item.animate(sky || fx ? [{}, { opacity: 1, offset: item.fx?.keep ?? 0.4 }, { opacity: 0 }] : [{}, { opacity: 0 }], { duration: ms, easing: "ease-in", fill: "forwards" });
-  a.onfinish = a.oncancel = () => item.remove();
+  a.onfinish = a.oncancel = () => drop(item);
 }
 
 /** Без шрифта текст вписался бы в экран по чужим размерам. */
@@ -149,23 +207,60 @@ function fontsFor(cue) {
 
 const loaded = (src) => { const i = new Image(); i.src = src; return i.decode().catch(() => {}); };
 
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, Math.max(0, ms)));
+
+/** Видео идёт с общего старта: кто загрузил позже или зашёл посреди показа, догоняет. */
+function playVideo(item, cue, start) {
+  const v = item.querySelector(".ntr-media video");
+  if (!v) return;
+  const vol = (cue.media.vol / 100) * (game.settings.get("core", "globalInterfaceVolume") ?? 1);
+  v.volume = Math.min(1, Math.max(0, vol));
+  // Догнать общее место. Долго грузившееся видео узнаёт длину позже, а после перемотки ещё догружается —
+  // поэтому сверяемся и когда оно пошло; не больше трёх раз, чтобы на плохой сети не мотать без конца
+  let tries = 4;
+  const sync = () => {
+    const at = (game.time.serverTime - start) / 1000;
+    if (at <= 0.3 || !Number.isFinite(v.duration) || !v.duration || item.leaving) return;
+    if (!cue.media.loop && at >= v.duration) { leave(item, 600); return; }
+    const want = cue.media.loop ? at % v.duration : at;
+    if (Math.abs(v.currentTime - want) > 0.25 && tries-- > 0) v.currentTime = want;
+  };
+  if (Number.isFinite(v.duration)) sync(); else v.addEventListener("loadedmetadata", sync, { once: true });
+  v.addEventListener("playing", sync);
+  if (item.leaving) return;
+  if (tillEnd(cue)) {
+    v.addEventListener("ended", () => leave(item, 900), { once: true });
+    v.addEventListener("error", () => { item.timer = setTimeout(() => leave(item, 900), 5000); }, { once: true }); // файла нет — не висеть до «Убрать»
+  }
+  // Пока игрок ни разу не щёлкнул по странице, браузер не даст звук: сперва без него
+  v.muted = !vol || game.audio.locked;
+  v.play().catch(() => {});
+  if (vol && game.audio.locked) game.audio.unlock.then(() => { if (v.isConnected) v.muted = false; });
+}
+
 /**
  * @param {object} cue — приведённая надпись
- * @param {{rest?: number|null}} [o] rest — игрок вернулся посреди показа: сразу целиком, ещё столько мс (null — пока не уберут)
+ * @param {{rest?: number|null, start?: number}} [o] rest — игрок вернулся посреди показа: сразу целиком, ещё столько мс (null — пока не уберут);
+ *   start — когда показ начался или начнётся по часам сервера (game.time.serverTime)
  */
 export async function showCue(cue, o = {}) {
-  const late = "rest" in o;
+  const late = "rest" in o, start = o.start ?? game.time.serverTime;
   const mine = cue.over ? run : ++run;
   const item = buildItem(cue, { play: !late });
   item.dataset.out = cue.style.animOut;
   const wait = [item.ready, cue.look === "letter" && loaded(PAPER), fontsFor(cue)].filter(Boolean);
-  if (wait.length) await Promise.race([Promise.all(wait), new Promise((ok) => setTimeout(ok, 1500))]);
-  if (mine !== run) return;
+  const early = () => start - game.time.serverTime;
+  if (wait.length) await Promise.race([Promise.all(wait), sleep(Math.max(1500, early()))]);
+  if (!late) await sleep(early()); // картинка и видео появляются у всех разом
+  if (mine !== run) { drop(item); return; }
   const root = overlay();
   if (!cue.over) for (const el of [...root.children]) leave(el, 350);
   root.append(item);
   fitItem(item, cue);
-  const ms = late ? (o.rest ?? Infinity) : timing(cue).total;
+  playVideo(item, cue, start);
+  if (item.leaving) return;
+  const broken = tillEnd(cue) && item.querySelector(".ntr-media video")?.error;
+  const ms = late ? (o.rest ?? Infinity) : tillEnd(cue) && !broken ? Infinity : timing({ ...cue, media: { ...cue.media, loop: true } }).total;
   if (ms < 2 ** 31) item.timer = setTimeout(() => leave(item, 900), ms);
 }
 

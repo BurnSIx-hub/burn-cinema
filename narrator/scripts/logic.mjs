@@ -132,6 +132,25 @@ export function afterCue(cues, id) {
   return cues[i + 1]?.id ?? id;
 }
 
+/**
+ * Рассылка: несколько надписей разом, каждая своим. Кому надпись этой рассылки уже пришла, следующая ложится поверх неё.
+ * @param {object[]} cues — приведённые надписи по порядку
+ * @param {string[]} pool — кто ещё есть, кроме ГМа, который рассылает: им уходит надпись «всем»
+ * @returns {{items: {cue: object, fresh: string[], again: string[]}[], cleared: Set<string>, all: boolean}}
+ *   fresh — получают первую надпись рассылки (прежняя уходит, если надпись не «поверх»), again — уже получили;
+ *   cleared — у кого прежнее уберётся, all — убирается у всех
+ */
+export function batchPlan(cues, pool) {
+  const got = new Set(), cleared = new Set();
+  const items = cues.map((cue) => {
+    const to = cue.to.length ? cue.to : pool;
+    const fresh = to.filter((id) => !got.has(id)), again = to.filter((id) => got.has(id));
+    for (const id of fresh) { got.add(id); if (!cue.over) cleared.add(id); }
+    return { cue, fresh, again };
+  });
+  return { items, cleared, all: pool.every((id) => cleared.has(id)) };
+}
+
 /** Переставить надпись перед другой (или в конец, если before нет). */
 export function moveCue(cues, id, before) {
   if (id === before) return cues;

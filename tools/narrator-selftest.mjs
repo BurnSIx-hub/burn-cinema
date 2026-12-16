@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "narrator");
 
 export async function runNarratorTests(check) {
-  const { LOOKS, ANIM_IN, ANIM_OUT, ALIGN, EFFECTS, FITS, SIGNS, TONES, afterCue, filePrefix, hasContent, hasText, isVideo, isWorldFile, migrateHistory, moveCue, normalizeCue, normalizeStore, pickCue, tillEnd, timing } =
+  const { LOOKS, ANIM_IN, ANIM_OUT, ALIGN, EFFECTS, FITS, SIGNS, TONES, afterCue, batchPlan, filePrefix, hasContent, hasText, isVideo, isWorldFile, migrateHistory, moveCue, normalizeCue, normalizeStore, pickCue, tillEnd, timing } =
     await import(pathToFileURL(join(root, "scripts/logic.mjs")).href);
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -93,6 +93,18 @@ export async function runNarratorTests(check) {
     && old[0].style.animIn === "type" && old[0].style.animOut === "top" && old[0].style.outline === "#000000" && old[0].hold === 5
     && same(old[0].to, ["u1"]) && old[0].pos.x === 29 && same(old[1].pos, { x: 30, y: 40 }) && old[2].pos === null && old[2].hold === "auto", JSON.stringify(old));
   check("нарратор: истории не было", !migrateHistory(null).length);
+
+  // Рассылка: каждому своё, разом; кому досталось две — вторая поверх
+  const bc = (to, over = false) => normalizeCue({ text: "x", to, over });
+  const sorted = (a) => [...a].sort().join(",");
+  const p1 = batchPlan([bc(["g"]), bc(["a"]), bc(["b"])], ["a", "b", "g", "gm2"]);
+  check("нарратор: рассылка — каждому своя, первая у каждого", p1.items.map((x) => `${x.fresh}|${x.again}`).join(" ") === "g| a| b|" && sorted(p1.cleared) === "a,b,g" && !p1.all);
+  const p2 = batchPlan([bc(["a"]), bc(["a", "b"])], ["a", "b"]);
+  check("нарратор: рассылка — у кого вторая, та поверх первой", same(p2.items[1].fresh, ["b"]) && same(p2.items[1].again, ["a"]));
+  const p3 = batchPlan([bc([], true), bc(["a"])], ["a", "b"]);
+  check("нарратор: рассылка — «всем поверх» ничего не убирает", same(p3.items[0].fresh, ["a", "b"]) && same(p3.items[1].again, ["a"]) && !p3.cleared.size && !p3.all);
+  const p4 = batchPlan([bc(["a"]), bc([])], ["a", "b"]);
+  check("нарратор: рассылка — «всем» после личной: у всех убрано прежнее", same(p4.items[1].fresh, ["b"]) && same(p4.items[1].again, ["a"]) && p4.all);
 
   // Строки: языки совпадают, всё названное в коде есть, лишнего нет
   const lang = (f) => JSON.parse(readFileSync(join(root, "lang", f), "utf8"));

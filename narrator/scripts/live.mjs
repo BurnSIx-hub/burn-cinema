@@ -1,6 +1,6 @@
 /** Нарратор: что сейчас на экранах. ГМ показывает и убирает, игроки принимают. */
 
-import { afterCue, hasContent, normalizeCue, timing } from "./logic.mjs";
+import { afterCue, batchPlan, hasContent, normalizeCue, timing } from "./logic.mjs";
 import { hideAll, showCue } from "./screen.mjs";
 import { preload } from "./preload.mjs";
 import * as store from "./store.mjs";
@@ -76,6 +76,18 @@ export function readiness(src, to) {
 const alive = () => (live = live.filter((l) => l.until > Date.now()));
 const everyone = (cue) => !cue.to.length;
 
+/**
+ * Новая надпись убрала прежние у ids (all — у всех). Прежняя остаётся, пока её видит ещё кто-то,
+ * но тем, у кого её убрали, при возвращении она уже не приходит (gone).
+ */
+function wipe(ids, all) {
+  live = live.filter((l) => {
+    if (all) return false;
+    l.gone = new Set([...(l.gone ?? []), ...ids]);
+    return everyone(l.cue) || l.cue.to.some((id) => !l.gone.has(id));
+  });
+}
+
 function changed() {
   clearTimeout(timer);
   const next = Math.min(...alive().map((l) => l.until));
@@ -83,17 +95,27 @@ function changed() {
   notify();
 }
 
-/** Надпись, которую видят прямо сейчас (последняя). */
-export const liveCue = () => alive().at(-1)?.cue ?? null;
+/** Кто сейчас что-то видит: null — никто, [] — все. */
+export function liveTo() {
+  const list = alive();
+  if (!list.length) return null;
+  return list.some((l) => everyone(l.cue)) ? [] : [...new Set(list.flatMap((l) => l.cue.to))];
+}
+
+/** Когда начать: картинке и видео нужно время дойти до всех, если их не скачали заранее. */
+function startAt(cues) {
+  const media = cues.filter((c) => c.media.src);
+  const lead = !media.length ? 0 : media.every((c) => readiness(c.media.src, c.to).every((r) => r.state === "ready")) ? READY_LEAD : MEDIA_LEAD;
+  return { lead, start: game.time.serverTime + lead };
+}
 
 /** Показать надпись. false — показывать нечего. */
 export function sendCue(raw) {
   const cue = normalizeCue(raw);
   if (!hasContent(cue)) { ui.notifications.warn(game.i18n.localize("NARRATOR.EnterText")); return false; }
   // Надпись сменяет прежнюю только у тех, кому послана.
-  if (!cue.over) live = live.filter((l) => !everyone(cue) && (everyone(l.cue) || l.cue.to.some((id) => !cue.to.includes(id))));
-  const all = cue.media.src && readiness(cue.media.src, cue.to).every((r) => r.state === "ready");
-  const lead = !cue.media.src ? 0 : all ? READY_LEAD : MEDIA_LEAD, start = game.time.serverTime + lead;
+  if (!cue.over) wipe(cue.to, everyone(cue));
+  const { lead, start } = startAt([cue]);
   live.push({ cue, start, until: Date.now() + lead + timing(cue).total });
   game.socket.emit(CHANNEL, { type: "narrator.show", cue, start }, everyone(cue) ? {} : { recipients: cue.to });
   showCue(cue, { start }); // своё сообщение ГМу не приходит
@@ -109,6 +131,34 @@ export function sendScriptCue(scriptId, cue) {
     if (c) c.shown = true;
   });
   return afterCue(store.data.scripts.find((s) => s.id === scriptId)?.cues ?? [], cue.id);
+}
+
+/**
+ * Рассылка: несколько надписей разом, у каждой свои адресаты, старт общий.
+ * Кому досталось две, видит последнюю поверх первой. false — в какой-то нечего показывать.
+ */
+export function sendBatch(raws) {
+  const cues = raws.map(normalizeCue);
+  if (!cues.length || !cues.every(hasContent)) { ui.notifications.warn(game.i18n.localize("NARRATOR.EnterText")); return false; }
+  const plan = batchPlan(cues, game.users.filter((u) => !u.isSelf).map((u) => u.id));
+  const { lead, start } = startAt(cues);
+  wipe(plan.cleared, plan.all);
+  plan.items.forEach(({ cue, fresh, again }, i) => { // сообщения приходят по порядку: у кого две, вторая ляжет сверху
+    live.push({ cue, start, until: Date.now() + lead + timing(cue).total });
+    if (fresh.length) game.socket.emit(CHANNEL, { type: "narrator.show", cue, start }, { recipients: fresh });
+    if (again.length) game.socket.emit(CHANNEL, { type: "narrator.show", cue: { ...cue, over: true }, start }, { recipients: again });
+    showCue(i ? { ...cue, over: true } : cue, { start });
+  });
+  changed();
+  return true;
+}
+
+/** Рассылка из сценария: показать отмеченные и пометить показанными. */
+export function sendScriptBatch(scriptId, cues) {
+  if (!sendBatch(cues)) return false;
+  const ids = new Set(cues.map((c) => c.id));
+  store.update((d) => d.scripts.find((s) => s.id === scriptId)?.cues.forEach((c) => { if (ids.has(c.id)) c.shown = true; }));
+  return true;
 }
 
 /** Убрать всё и у всех. */
@@ -133,7 +183,7 @@ export function listen(storeChanged) {
         ready.delete(senderId); // страницу перезагрузили — скачанное пропало
         readyNotify();
         sendWanted(senderId);
-        alive().filter((l) => everyone(l.cue) || l.cue.to.includes(senderId)).forEach((l, i) => {
+        alive().filter((l) => !l.gone?.has(senderId) && (everyone(l.cue) || l.cue.to.includes(senderId))).forEach((l, i) => {
           const rest = l.until === Infinity ? null : l.until - Date.now();
           game.socket.emit(CHANNEL, { type: "narrator.show", cue: { ...l.cue, over: i > 0 }, rest, start: l.start }, { recipients: [senderId] });
         });

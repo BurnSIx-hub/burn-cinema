@@ -1,12 +1,12 @@
 /** Нарратор: окно ГМа. Текст, экран с предпросмотром и, по желанию, боковая панель со сценарием и историей. */
 
-import { ALIGN, ANIM_IN, ANIM_OUT, EFFECTS, FITS, FONTS, FREE, LOOKS, SIGNS, TONES, hasContent, isVideo, migrateHistory, moveCue, normalizeCue, pickCue, tillEnd } from "./logic.mjs";
+import { ALIGN, ANIM_IN, ANIM_OUT, EFFECTS, FITS, FONTS, FREE, LOOKS, SIGNS, TONES, batchPlan, hasContent, isVideo, migrateHistory, moveCue, normalizeCue, pickCue, tillEnd } from "./logic.mjs";
 import { buildItem, buildMedia, fitItem } from "./screen.mjs";
 import { actorArt, figure } from "./art.mjs";
 import { dressFx, startFx } from "./fx.mjs";
 import { signIcon, skyColors } from "./sky.mjs";
 import * as store from "./store.mjs";
-import { clearScreens, liveCue, preloadFor, readiness, sendCue, sendScriptCue } from "./live.mjs";
+import { clearScreens, liveTo, preloadFor, readiness, sendCue, sendScriptBatch, sendScriptCue } from "./live.mjs";
 import { askSure } from "../../scripts/ask-sure.mjs";
 
 const L = (k) => game.i18n.localize(`NARRATOR.${k}`);
@@ -41,6 +41,7 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
     this.cueId = memo.cue ?? null;         // выбранная надпись сценария; null — быстрая надпись
     this.draft = normalizeCue(memo.draft); // быстрая надпись: переживает закрытие окна и F5
     this.cue = this.draft;                 // то, что сейчас в полях
+    this.marked = new Set(Array.isArray(memo.marked) ? memo.marked.filter((x) => typeof x === "string") : []); // отмечены для рассылки
     this.tune = false;
     this.history = this.#readHistory();
     this.dirty = false;
@@ -192,7 +193,7 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
   }
 
   #memo() {
-    store.writeMemo({ side: this.side, tab: this.tab, etab: this.etab, script: this.scriptId, cue: this.cueId, draft: normalizeCue(this.draft) });
+    store.writeMemo({ side: this.side, tab: this.tab, etab: this.etab, script: this.scriptId, cue: this.cueId, draft: normalizeCue(this.draft), marked: [...this.marked] });
   }
 
   /** Файл переписал другой ГМ. */
@@ -207,7 +208,7 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
   }
 
   /**
-   * Ближайшие картинки и видео — выбранная надпись и следующая — игроки скачивают заранее.
+   * Ближайшие картинки и видео — выбранная надпись и следующая — и отмеченные для рассылки игроки скачивают заранее.
    * Надпись, которую сейчас правят, — только после нового выбора или показа: пока Мастер
    * не выбрал «Кому», она адресована всем, и личный файл ушёл бы каждому.
    */
@@ -215,9 +216,12 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
     if (!this.rendered) return;
     const list = [], c = this.cue, cues = this.script?.cues ?? [];
     if (c.media.src && this.fresh) list.push({ src: c.media.src, to: c.to });
+    // отмеченные для рассылки: вот-вот покажут разом; в очереди сразу за выбранной (а она — по правилу выше)
+    for (const x of cues) if (this.marked.has(x.id) && x.media.src && x.id !== this.cueId) list.push({ src: x.media.src, to: x.to });
+    const nearest = list.length + 2 - (c.media.src && this.fresh ? 1 : 0);
     const from = this.cueId ? cues.findIndex((x) => x.id === this.cueId) + 1 : cues.findIndex((x) => !x.shown);
-    for (let i = Math.max(0, from); from >= 0 && i < cues.length && list.length < 2; i++) {
-      if (cues[i].media.src && !cues[i].shown) list.push({ src: cues[i].media.src, to: cues[i].to });
+    for (let i = Math.max(0, from); from >= 0 && i < cues.length && list.length < nearest; i++) {
+      if (cues[i].media.src && !cues[i].shown && !this.marked.has(cues[i].id)) list.push({ src: cues[i].media.src, to: cues[i].to });
     }
     preloadFor(list, "auto");
   }
@@ -322,10 +326,10 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
   }
 
   drawLive() {
-    const el = this.$(".ntr-live"), cue = el && liveCue();
+    const el = this.$(".ntr-live"), to = el && liveTo();
     if (!el) return;
-    el.hidden = !cue;
-    if (cue) el.lastElementChild.textContent = LF("OnScreen", { who: this.#names(cue.to) });
+    el.hidden = !to;
+    if (to) el.lastElementChild.textContent = LF("OnScreen", { who: this.#names(to) });
   }
 
   #names(to) {
@@ -367,7 +371,7 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
       <div class="ntr-act"><button type="button" class="ntr-btn ntr-send" data-do="send">${ico("play")}<span></span></button>
         <button type="button" class="ntr-btn" data-do="clear" data-tooltip="${L("ClearHint")}">${L("Clear")}</button></div>`;
     root.querySelector(".ntr-fields").scrollTop = scroll;
-    if (this.etab === "media") { this.$(".ntr-send span").textContent = c.to.length ? LF("SendTo", { who: this.#names(c.to) }) : L("Send"); this.drawReady(); }
+    if (this.etab === "media") { this.$(".ntr-act .ntr-send span").textContent = c.to.length ? LF("SendTo", { who: this.#names(c.to) }) : L("Send"); this.drawReady(); }
     else this.drawTargets();
     this.#drawFace();
   }
@@ -470,7 +474,7 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
         if (b) b.innerHTML = `<img src="${esc(f.url)}" alt="">`;
       });
     }
-    this.$(".ntr-send span").textContent = to.size ? LF("SendTo", { who: this.#names(this.cue.to) }) : L("Send");
+    this.$(".ntr-act .ntr-send span").textContent = to.size ? LF("SendTo", { who: this.#names(this.cue.to) }) : L("Send");
     this.drawReady();
   }
 
@@ -492,6 +496,7 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
       <div class="ntr-list">
         <div class="ntr-row ntr-quick" role="button" tabindex="0" data-do="cue" data-id="" aria-pressed="${!this.cueId}">${ico("bolt")}${L("Quick")}</div>
         ${script?.cues.length ? "" : `<p class="ntr-empty">${L("ScriptEmpty")}</p>`}</div>
+      ${this.#batchBar(script)}
       <div class="ntr-side-foot"><button type="button" class="ntr-btn" data-do="cue-new">${ico("plus")}${L("CueNew")}</button>
         <button type="button" class="ntr-btn ntr-icon" data-do="cue-media" data-tooltip="${L("CueMediaHint")}" aria-label="${L("CueMediaHint")}">${ico("photo-film")}</button>
         ${script?.cues.some((c) => c.shown) ? `<button type="button" class="ntr-btn" data-do="rewind" data-tooltip="${L("RewindHint")}">${ico("backward-step")}${L("Rewind")}</button>` : ""}</div>`}`;
@@ -499,6 +504,17 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
     if (this.tab === "history") list.append(...this.history.map((c, i) => this.#row(c, { act: "history", id: i })).reverse());
     else list.append(...(script?.cues ?? []).map((c) => this.#row(c, { act: "cue", id: c.id, shown: c.shown })));
     list.scrollTop = scroll;
+  }
+
+  /** Отмеченные надписи сценария: показать разом, каждую своим. */
+  #batchBar(script) {
+    const marked = (script?.cues ?? []).filter((c) => this.marked.has(c.id));
+    if (!marked.length) return "";
+    const pool = game.users.filter((u) => !u.isGM).map((u) => u.id);
+    const twice = [...new Set(batchPlan(marked, pool).items.flatMap((x) => x.again))];
+    return `<div class="ntr-batch"><div><button type="button" class="ntr-btn ntr-send" data-do="batch-send">${ico("play")}<span>${LF("BatchSend", { n: marked.length })}</span></button>
+      <button type="button" class="ntr-btn ntr-icon" data-do="batch-clear" data-tooltip="${L("BatchClear")}" aria-label="${L("BatchClear")}">${ico("xmark")}</button></div>
+      ${twice.length ? `<p class="ntr-note">${ico("layer-group")}${esc(LF("BatchTwice", { who: this.#names(twice) }))}</p>` : ""}</div>`;
   }
 
   #row(c, { act, id, shown = false }) {
@@ -510,6 +526,11 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
     const kind = c.media.src && !c.text.trim() && !(c.look === "chapter" && c.kick.trim()) ? L(isVideo(c.media.src) ? "Video" : "Picture") : L(`Looks.${c.look}`);
     const label = [shown ? L("Shown") : kind, c.to.length ? this.#names(c.to) : ""].filter(Boolean).join(" · ");
     row.append(this.#thumb(c, brief(c.text)));
+    if (act === "cue") {
+      const on = this.marked.has(id);
+      row.insertAdjacentHTML("beforeend", `<button type="button" class="ntr-mark" data-do="mark" data-id="${esc(id)}" aria-pressed="${on}" data-tooltip="${L("Mark")}" aria-label="${L("Mark")}">${ico(on ? "square-check" : "square")}</button>
+        <button type="button" class="ntr-go" data-do="cue-send" data-id="${esc(id)}" data-tooltip="${L("CueSend")}" aria-label="${L("CueSend")}">${ico("play")}</button>`);
+    }
     const icon = shown ? ico("check") : c.media.src ? ico(isVideo(c.media.src) ? "film" : "image") : "";
     row.insertAdjacentHTML("beforeend", `<span><b>${esc(c.text || c.kick || (c.media.src ? fileName(c.media.src) : L("NoText")))}</b><small>${icon}${esc(label)}</small></span>
       <button type="button" class="ntr-x" data-do="${act}-del" data-id="${esc(id)}" data-tooltip="${L("Delete")}">${ico("xmark")}</button>`);
@@ -549,6 +570,10 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
       case "cue-new": this.#addCue(null); break;
       case "to-script": this.#addCue(c); break;
       case "cue-del": this.#deleteCue(id); break;
+      case "cue-send": this.#pick(id); this.send(); break;
+      case "mark": if (!this.marked.delete(id)) this.marked.add(id); this.#memo(); this.drawSide(); this.preloadSoon(); break;
+      case "batch-clear": this.marked.clear(); this.#memo(); this.drawSide(); this.preloadSoon(); break;
+      case "batch-send": this.#sendBatch(); break;
       case "rewind": this.#rewind(); break;
       case "script-new": this.#nameScript(null); break;
       case "script-rename": this.#nameScript(this.script); break;
@@ -620,6 +645,19 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
     this.#redraw();
   }
 
+  /** Отмеченные надписи сценария — разом, каждую своим. */
+  #sendBatch() {
+    this.flush();
+    const script = this.script, cues = (script?.cues ?? []).filter((c) => this.marked.has(c.id) && hasContent(c)); // пустую оставим отмеченной
+    if (!cues.length) { ui.notifications.warn(L("EnterText")); return; }
+    if (!sendScriptBatch(script.id, cues)) return;
+    this.history.push(...cues.map((c) => normalizeCue(c)));
+    this.history.splice(0, Math.max(0, this.history.length - MAX_HISTORY));
+    store.writeHistory(this.history);
+    for (const c of cues) this.marked.delete(c.id);
+    this.#memo(); this.#redraw(); this.preloadSoon();
+  }
+
   /** Горячая клавиша при открытом окне. */
   sendNext() {
     this.flush();
@@ -667,6 +705,7 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
     const sid = this.script?.id, c = this.script?.cues.find((x) => x.id === id);
     if (!c || (hasContent(c) && !await this.#confirm(LF("CueDelete", { text: brief(c.text || c.kick || fileName(c.media.src), 8) })))) return;
     if (this.cueId === id) { this.dirty = false; this.#pick(null); }
+    if (this.marked.delete(id)) this.#memo();
     store.update((d) => {
       const s = d.scripts.find((x) => x.id === sid);
       if (s) s.cues = s.cues.filter((x) => x.id !== id);

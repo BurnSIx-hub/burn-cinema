@@ -150,6 +150,7 @@ export function fitItem(item, cue) {
 /* ───────────── Экран ───────────── */
 
 let run = 0; // новая надпись или «Убрать» отменяют ту, что ещё ждёт картинку
+let calls = 0;
 
 function overlay() {
   let el = document.getElementById("narrator-text-overlay");
@@ -246,7 +247,9 @@ function playVideo(item, cue, start) {
  */
 export async function showCue(cue, o = {}) {
   const late = "rest" in o, start = o.start ?? game.time.serverTime;
-  const mine = cue.over ? run : ++run;
+  const mine = cue.over ? run : ++run, order = ++calls; // слои — в порядке показа, какая бы ни загрузилась первой
+  // убирается то, что было на экране до неё: надпись «поверх», пришедшая следом, могла загрузиться раньше
+  const old = cue.over ? [] : [...(document.getElementById("narrator-text-overlay")?.children ?? [])];
   const item = buildItem(cue, { play: !late });
   item.dataset.out = cue.style.animOut;
   const wait = [item.ready, cue.look === "letter" && loaded(PAPER), fontsFor(cue)].filter(Boolean);
@@ -255,8 +258,9 @@ export async function showCue(cue, o = {}) {
   if (!late) await sleep(early()); // картинка и видео появляются у всех разом
   if (mine !== run) { drop(item); return; }
   const root = overlay();
-  if (!cue.over) for (const el of [...root.children]) leave(el, 350);
-  root.append(item);
+  for (const el of old) leave(el, 350);
+  item.dataset.order = order;
+  root.insertBefore(item, [...root.children].find((el) => +el.dataset.order > order) ?? null);
   fitItem(item, cue);
   playVideo(item, cue, start);
   if (item.leaving) return;

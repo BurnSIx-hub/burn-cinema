@@ -4,6 +4,7 @@ import { FREE, hasText, isVideo, tillEnd, timing } from "./logic.mjs";
 import { figure } from "./art.mjs";
 import { dressFx, startFx } from "./fx.mjs";
 import { buildSky, playSky, skyColors, unwindSky } from "./sky.mjs";
+import { mediaUrl } from "./preload.mjs";
 
 const PAPER = "modules/burn-cinema/narrator/assets/paper.webp";
 /** Выше этой доли экрана текст не растёт, а мельчает. */
@@ -52,11 +53,11 @@ export function buildMedia(m, { as = "screen" } = {}) {
       pic.addEventListener("error", ok, { once: true });
     });
     pic.addEventListener("loadedmetadata", () => size(pic.videoWidth, pic.videoHeight), { once: true });
-    pic.src = as === "thumb" ? `${m.src}#t=0.1` : m.src;
+    pic.src = as === "thumb" ? `${m.src}#t=0.1` : mediaUrl(m.src); // скачанное заранее — из памяти
   } else {
     pic.alt = "";
     if (as === "thumb") pic.loading = "lazy";
-    pic.src = m.src;
+    pic.src = as === "thumb" ? m.src : mediaUrl(m.src);
     box.ready = pic.decode().then(() => size(pic.naturalWidth, pic.naturalHeight), () => {});
   }
   box.append(pic);

@@ -6,7 +6,7 @@ import { actorArt, figure } from "./art.mjs";
 import { dressFx, startFx } from "./fx.mjs";
 import { signIcon, skyColors } from "./sky.mjs";
 import * as store from "./store.mjs";
-import { clearScreens, liveCue, sendCue, sendScriptCue } from "./live.mjs";
+import { clearScreens, liveCue, preloadFor, readiness, sendCue, sendScriptCue } from "./live.mjs";
 import { askSure } from "../../scripts/ask-sure.mjs";
 
 const L = (k) => game.i18n.localize(`NARRATOR.${k}`);
@@ -45,6 +45,7 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
     this.history = this.#readHistory();
     this.dirty = false;
     this.saveSoon = foundry.utils.debounce(() => this.flush(), 600);
+    this.preloadSoon = foundry.utils.debounce(() => this.#autoPreload(), 300);
   }
 
   #readHistory() {
@@ -167,11 +168,13 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
     const c = this.script?.cues.find((x) => x.id === id);
     this.cueId = c?.id ?? null;
     this.cue = c ? { id: c.id, ...normalizeCue(c) } : this.draft;
+    this.fresh = true; // надпись ещё не трогали: её «Кому» — то, что задумано
     this.#memo();
+    this.preloadSoon();
   }
 
   /** Поле изменилось: запишем, когда ГМ перестанет печатать. */
-  #touch() { this.dirty = true; this.saveSoon(); }
+  #touch() { this.dirty = true; this.fresh = false; this.saveSoon(); }
 
   /** Записать несохранённое сейчас. */
   flush() {
@@ -200,6 +203,49 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
     else if (c && !this.dirty) this.cue = { id: c.id, ...normalizeCue(c) };
     if (!document.activeElement?.closest(".ntr-edit")) this.drawEdit(); // не выбивать из поля
     this.drawTiles(); this.drawFx(); this.drawStage(); this.drawSide();
+    this.preloadSoon();
+  }
+
+  /**
+   * Ближайшие картинки и видео — выбранная надпись и следующая — игроки скачивают заранее.
+   * Надпись, которую сейчас правят, — только после нового выбора или показа: пока Мастер
+   * не выбрал «Кому», она адресована всем, и личный файл ушёл бы каждому.
+   */
+  #autoPreload() {
+    if (!this.rendered) return;
+    const list = [], c = this.cue, cues = this.script?.cues ?? [];
+    if (c.media.src && this.fresh) list.push({ src: c.media.src, to: c.to });
+    const from = this.cueId ? cues.findIndex((x) => x.id === this.cueId) + 1 : cues.findIndex((x) => !x.shown);
+    for (let i = Math.max(0, from); from >= 0 && i < cues.length && list.length < 2; i++) {
+      if (cues[i].media.src && !cues[i].shown) list.push({ src: cues[i].media.src, to: cues[i].to });
+    }
+    preloadFor(list, "auto");
+  }
+
+  /** Кнопка: весь сценарий заранее. */
+  #preloadScript() {
+    const list = (this.script?.cues ?? []).filter((x) => x.media.src && !x.shown).map((x) => ({ src: x.media.src, to: x.to }));
+    if (!list.length) { ui.notifications.info(L("PreloadNone")); return; }
+    preloadFor(list, "manual");
+    ui.notifications.info(LF("PreloadStarted", { n: new Set(list.map((x) => x.src)).size }));
+  }
+
+  /** Отметки «скачано заранее»: у плиток «Кому» и на вкладке «Картинка и видео». */
+  drawReady() {
+    if (!this.rendered) return;
+    const { src } = this.cue.media, list = src ? readiness(src, this.cue.to) : [];
+    const pct = (r) => r.state === "loading" && r.pct >= 0;
+    const tip = (r) => pct(r) ? `${L(`Ready.loading`)} · ${r.pct}%` : L(`Ready.${r.state}`);
+    const mark = (r) => pct(r) ? `<em>${r.pct}%</em>` : ico({ ready: "check", loading: "arrow-down", error: "triangle-exclamation", big: "cloud", full: "cloud", wait: "hourglass" }[r.state] ?? "hourglass");
+    for (const b of this.element.querySelectorAll(".ntr-to [data-u]")) {
+      b.querySelector(".ntr-rd")?.remove();
+      const r = list.find((x) => x.user.id === b.dataset.u);
+      if (r) b.insertAdjacentHTML("beforeend", `<span class="ntr-rd ntr-st-${r.state}" data-tooltip="${esc(tip(r))}">${mark(r)}</span>`);
+    }
+    const box = this.$(".ntr-ready");
+    if (!box) return;
+    box.parentElement.hidden = !list.length;
+    box.innerHTML = list.map((r) => `<span class="ntr-chip ntr-st-${r.state}" data-tooltip="${esc(`${r.user.name} · ${tip(r)}`)}">${mark(r)}<b>${esc(r.user.character?.name ?? r.user.name)}</b></span>`).join("");
   }
 
   #redraw(play = false) { this.drawEdit(); this.drawTiles(); this.drawFx(); this.drawStage(play); this.drawSide(); }
@@ -321,7 +367,7 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
       <div class="ntr-act"><button type="button" class="ntr-btn ntr-send" data-do="send">${ico("play")}<span></span></button>
         <button type="button" class="ntr-btn" data-do="clear" data-tooltip="${L("ClearHint")}">${L("Clear")}</button></div>`;
     root.querySelector(".ntr-fields").scrollTop = scroll;
-    if (this.etab === "media") this.$(".ntr-send span").textContent = c.to.length ? LF("SendTo", { who: this.#names(c.to) }) : L("Send");
+    if (this.etab === "media") { this.$(".ntr-send span").textContent = c.to.length ? LF("SendTo", { who: this.#names(c.to) }) : L("Send"); this.drawReady(); }
     else this.drawTargets();
     this.#drawFace();
   }
@@ -334,6 +380,7 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
         <button type="button" class="ntr-face ntr-media-face" data-do="media-browse" data-tooltip="${L("MediaHint")}">${thumb}</button>
         <div><input type="text" data-m="src" maxlength="2000" value="${esc(m.src)}" placeholder="${L("MediaPath")}" aria-label="${L("Media")}">
         <button type="button" class="ntr-btn" data-do="media-browse">${ico("folder-open")}${L("MediaBrowse")}</button></div></div></div>
+      ${m.src ? `<div class="ntr-f" hidden><span>${L("ReadyTitle")}</span><div class="ntr-ready"></div></div>` : ""}
       ${m.src ? `<div class="ntr-f"><span>${L("Fit")}</span><div class="ntr-seg">${FITS.map((f) =>
         `<button type="button" data-do="fit" data-v="${f}" aria-pressed="${m.fit === f}" data-tooltip="${L(`Fits.${f}Hint`)}">${L(`Fits.${f}`)}</button>`).join("")}</div></div>` : ""}
       ${video ? `<div class="ntr-tuning">
@@ -359,7 +406,7 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
     const m = this.cue.media;
     const want = m.src = String(src ?? "").trim().slice(0, 2000);
     m.dur = 0;
-    this.#touch(); this.drawEdit(); this.drawStage();
+    this.#touch(); this.drawEdit(); this.drawStage(); this.preloadSoon();
     if (!isVideo(m.src)) return;
     const v = document.createElement("video");
     v.preload = "metadata";
@@ -424,6 +471,7 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
       });
     }
     this.$(".ntr-send span").textContent = to.size ? LF("SendTo", { who: this.#names(this.cue.to) }) : L("Send");
+    this.drawReady();
   }
 
   /* ───────────── Боковая панель ───────────── */
@@ -440,7 +488,7 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
     root.innerHTML = `<nav class="ntr-tabs">${tab("script", L("Script"))}${tab("history", L("History"))}</nav>
       ${this.tab === "history" ? `<div class="ntr-list">${this.history.length ? "" : `<p class="ntr-empty">${L("HistoryEmpty")}</p>`}</div>` : `
       ${script ? `<div class="ntr-scripts"><select data-scripts aria-label="${L("Script")}">${opts(store.data.scripts.map((s) => [s.id, s.name]), script.id)}</select>
-        ${tool("script-rename", "pen", "Rename")}${tool("script-del", "trash", "Delete")}${tool("script-new", "plus", "ScriptNew")}</div>` : ""}
+        ${tool("script-preload", "cloud-arrow-down", "PreloadHint")}${tool("script-rename", "pen", "Rename")}${tool("script-del", "trash", "Delete")}${tool("script-new", "plus", "ScriptNew")}</div>` : ""}
       <div class="ntr-list">
         <div class="ntr-row ntr-quick" role="button" tabindex="0" data-do="cue" data-id="" aria-pressed="${!this.cueId}">${ico("bolt")}${L("Quick")}</div>
         ${script?.cues.length ? "" : `<p class="ntr-empty">${L("ScriptEmpty")}</p>`}</div>
@@ -504,11 +552,12 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
       case "rewind": this.#rewind(); break;
       case "script-new": this.#nameScript(null); break;
       case "script-rename": this.#nameScript(this.script); break;
+      case "script-preload": this.#preloadScript(); break;
       case "script-del": this.#deleteScript(); break;
       case "history":
         this.#pick(null);
         this.draft = this.cue = normalizeCue(this.history[+id]);
-        this.#touch(); this.#redraw(true);
+        this.#touch(); this.#redraw(true); this.preloadSoon();
         break;
       case "history-del": this.history.splice(+id, 1); store.writeHistory(this.history); this.drawSide(); break;
     }
@@ -550,7 +599,7 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
     const to = new Set(id ? this.cue.to : []);
     if (id && !to.delete(id)) to.add(id);
     this.cue.to = [...to];
-    this.#touch(); this.drawTargets();
+    this.#touch(); this.drawTargets(); this.preloadSoon();
   }
 
   #setLook(look, own) {

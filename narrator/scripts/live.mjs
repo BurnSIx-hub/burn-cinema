@@ -2,11 +2,14 @@
 
 import { afterCue, hasContent, normalizeCue, timing } from "./logic.mjs";
 import { hideAll, showCue } from "./screen.mjs";
+import { preload } from "./preload.mjs";
 import * as store from "./store.mjs";
 
 const CHANNEL = "module.burn-cinema"; // единый канал контейнера
 /** Столько ждём, пока картинка или видео загрузятся у всех: потом старт разом, по часам сервера. */
 const MEDIA_LEAD = 2000;
+/** У всех адресатов файл уже скачан заранее: ждать почти нечего. */
+const READY_LEAD = 400;
 
 /** Показанное этим ГМом: для пометки в окне и для игрока, который зашёл посреди показа. */
 let live = [];
@@ -15,6 +18,60 @@ let notify = () => {};
 
 /** Окно узнаёт, что надпись появилась, вышла или убрана. */
 export const onLiveChange = (fn) => { notify = fn; };
+
+/* ───────────── Заранее ───────────── */
+
+/** Что Мастер просил скачать заранее: свои ближайшие (auto) и весь сценарий кнопкой (manual). src → кому ([] — всем). */
+const want = { auto: new Map(), manual: new Map() };
+/** Что у кого скачано: userId → src → {state, pct}. Других состояний от игрока не принимаем. */
+const STATES = new Set(["ready", "loading", "wait", "error", "big", "full"]);
+const ready = new Map();
+let readyNotify = () => {};
+export const onReadyChange = (fn) => { readyNotify = fn; };
+
+const players = () => game.users.filter((u) => !u.isGM && u.active);
+const gmIds = () => game.users.filter((u) => u.isGM && u.active).map((u) => u.id);
+
+/** Список файлов для игрока: только те, что ему и покажут. */
+function wantedBy(userId) {
+  const out = new Set();
+  for (const map of [want.auto, want.manual]) for (const [src, to] of map) if (!to.length || to.includes(userId)) out.add(src);
+  return [...out];
+}
+
+function sendWanted(userId) {
+  const srcs = wantedBy(userId);
+  if (srcs.length) game.socket.emit(CHANNEL, { type: "narrator.preload", srcs }, { recipients: [userId] });
+}
+
+/**
+ * Скачать заранее у игроков. kind: "auto" — ближайшие, заменяют прежние ближайшие; "manual" — добавить.
+ * @param {{src: string, to: string[]}[]} list
+ */
+export function preloadFor(list, kind = "auto") {
+  if (!game.user.isGM) return;
+  const map = want[kind];
+  const before = JSON.stringify([...map]);
+  if (kind === "auto") map.clear();
+  for (const { src, to } of list) {
+    if (!src) continue;
+    const had = map.get(src);
+    map.set(src, had && (!had.length || !to.length) ? [] : [...new Set([...(had ?? []), ...to])]);
+  }
+  // тот же список — не слать заново, если только у кого-то не сорвалось: тогда пусть попробует ещё раз
+  const failed = [...map.keys()].some((src) => [...ready.values()].some((m) => ["error", "full"].includes(m.get(src)?.state)));
+  if (kind === "auto" && !failed && JSON.stringify([...map]) === before) return;
+  for (const u of players()) sendWanted(u.id);
+  preload([...want.auto.keys(), ...want.manual.keys()]); // и у себя: свой экран тоже показывает
+}
+
+/** У кого из адресатов файл готов. [{user, state, pct}], state: ready | loading | error | big | wait */
+export function readiness(src, to) {
+  return players().filter((u) => !to.length || to.includes(u.id)).map((u) => {
+    const s = ready.get(u.id)?.get(src);
+    return { user: u, state: s?.state ?? "wait", pct: s?.pct ?? 0 };
+  });
+}
 
 const alive = () => (live = live.filter((l) => l.until > Date.now()));
 const everyone = (cue) => !cue.to.length;
@@ -35,7 +92,8 @@ export function sendCue(raw) {
   if (!hasContent(cue)) { ui.notifications.warn(game.i18n.localize("NARRATOR.EnterText")); return false; }
   // Надпись сменяет прежнюю только у тех, кому послана.
   if (!cue.over) live = live.filter((l) => !everyone(cue) && (everyone(l.cue) || l.cue.to.some((id) => !cue.to.includes(id))));
-  const lead = cue.media.src ? MEDIA_LEAD : 0, start = game.time.serverTime + lead;
+  const all = cue.media.src && readiness(cue.media.src, cue.to).every((r) => r.state === "ready");
+  const lead = !cue.media.src ? 0 : all ? READY_LEAD : MEDIA_LEAD, start = game.time.serverTime + lead;
   live.push({ cue, start, until: Date.now() + lead + timing(cue).total });
   game.socket.emit(CHANNEL, { type: "narrator.show", cue, start }, everyone(cue) ? {} : { recipients: cue.to });
   showCue(cue, { start }); // своё сообщение ГМу не приходит
@@ -71,7 +129,11 @@ export function listen(storeChanged) {
     const fromGM = game.users.get(senderId)?.isGM;
     switch (msg.type) {
       case "narrator.hello":
-        if (game.user.isGM) alive().filter((l) => everyone(l.cue) || l.cue.to.includes(senderId)).forEach((l, i) => {
+        if (!game.user.isGM) break;
+        ready.delete(senderId); // страницу перезагрузили — скачанное пропало
+        readyNotify();
+        sendWanted(senderId);
+        alive().filter((l) => everyone(l.cue) || l.cue.to.includes(senderId)).forEach((l, i) => {
           const rest = l.until === Infinity ? null : l.until - Date.now();
           game.socket.emit(CHANNEL, { type: "narrator.show", cue: { ...l.cue, over: i > 0 }, rest, start: l.start }, { recipients: [senderId] });
         });
@@ -81,6 +143,19 @@ export function listen(storeChanged) {
         const cue = normalizeCue(msg.cue);
         const start = Number.isFinite(msg.start) ? msg.start : game.time.serverTime;
         if (!cue.to.length || cue.to.includes(game.user.id)) showCue(cue, "rest" in msg ? { rest: msg.rest, start } : { start });
+        break;
+      }
+      case "narrator.preload":
+        if (!fromGM || !Array.isArray(msg.srcs)) return;
+        preload(msg.srcs.filter((s) => typeof s === "string").slice(0, 200), (src, st) => {
+          game.socket.emit(CHANNEL, { type: "narrator.ready", src, ...st }, { recipients: gmIds() });
+        });
+        break;
+      case "narrator.ready": {
+        if (!game.user.isGM || typeof msg.src !== "string" || !STATES.has(msg.state)) return;
+        if (!ready.has(senderId)) ready.set(senderId, new Map());
+        ready.get(senderId).set(msg.src, { state: msg.state, pct: Math.max(-1, Math.min(100, Math.trunc(+msg.pct) || 0)) });
+        readyNotify();
         break;
       }
       case "narrator.hide":

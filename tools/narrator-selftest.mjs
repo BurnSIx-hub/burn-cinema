@@ -100,7 +100,7 @@ export async function runNarratorTests(check) {
   check("нарратор: ключи ru, en и es совпадают", same(Object.keys(ru), Object.keys(en)) && same(Object.keys(ru), Object.keys(es)));
   const code = readdirSync(join(root, "scripts")).map((f) => readFileSync(join(root, "scripts", f), "utf8")).join("\n");
   const used = new Set([...code.matchAll(/(?:\bLF?\(|tool\("[\w-]+", "[\w-]+", |NARRATOR\.)"?([A-Z]\w+)"?/g)].map((m) => `NARRATOR.${m[1]}`));
-  for (const [list, pre] of [[LOOKS, "Looks"], [LOOKS, "Samples"], [[...ANIM_IN, ...ANIM_OUT], "Anim"], [ALIGN, "Aligns"], [SIGNS, "Signs"], [TONES, "Tones"], [EFFECTS, "Effects"], [[...FITS, ...FITS.map((f) => `${f}Hint`)], "Fits"], [["narratorNext", "narratorHide", "narratorNextHint", "narratorHideHint"], "Keys"]]) {
+  for (const [list, pre] of [[LOOKS, "Looks"], [LOOKS, "Samples"], [[...ANIM_IN, ...ANIM_OUT], "Anim"], [ALIGN, "Aligns"], [SIGNS, "Signs"], [TONES, "Tones"], [EFFECTS, "Effects"], [[...FITS, ...FITS.map((f) => `${f}Hint`)], "Fits"], [["ready", "loading", "wait", "error", "big", "full"], "Ready"], [["narratorNext", "narratorHide", "narratorNextHint", "narratorHideHint"], "Keys"]]) {
     for (const k of list) used.add(`NARRATOR.${pre}.${k}`);
   }
   for (const m of code.matchAll(/\? "(\w+)" : "(\w+)"\)/g)) { used.add(`NARRATOR.${m[1]}`); used.add(`NARRATOR.${m[2]}`); }

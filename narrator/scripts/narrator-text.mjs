@@ -1,7 +1,7 @@
 /** Нарратор: надписи на экранах игроков. Показ — live.mjs, вид надписей — screen.mjs, окно ГМа — window.mjs. */
 
 import { pickCue } from "./logic.mjs";
-import { clearScreens, listen, onLiveChange, sayHello, sendScriptCue } from "./live.mjs";
+import { clearScreens, listen, onLiveChange, onReadyChange, sayHello, sendScriptCue } from "./live.mjs";
 import * as store from "./store.mjs";
 import { NarratorApp } from "./window.mjs";
 
@@ -47,6 +47,7 @@ Hooks.once("ready", () => {
   (game.burnCinema ??= {}).openNarrator = () => openApp(); // картотека Cinema (scripts/catalog.js)
   if (!game.user.isGM) { sayHello(); return; }
   onLiveChange(() => app?.drawLive());
+  onReadyChange(foundry.utils.debounce(() => app?.drawReady(), 150));
   Hooks.on("userConnected", () => app?.drawTargets());
   Hooks.on("canvasReady", () => app?.snapMap());
 });

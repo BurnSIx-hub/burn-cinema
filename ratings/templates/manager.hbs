@@ -26,14 +26,14 @@
 
   <div class="sr-list">
     {{#each chapters}}
-    <article class="sr-card status-{{this.status}}" data-chapter-id="{{this.id}}">
+    <article class="sr-card{{#if this.hasOpen}} status-open{{/if}}{{#if this.isDone}} status-done{{/if}}" data-chapter-id="{{this.id}}">
       <div class="sr-poster">
         {{#if this.poster}}
           <img src="{{this.poster}}" alt="" />
         {{else}}
           <div class="sr-poster-ph"><i class="fa-solid fa-image"></i></div>
         {{/if}}
-        {{#if this.isOpen}}<span class="sr-badge open"><i class="fa-solid fa-circle-dot"></i> {{localize "session-ratings.Status.Open"}}</span>{{/if}}
+        {{#if this.hasOpen}}<span class="sr-badge open"><i class="fa-solid fa-circle-dot"></i> {{localize "session-ratings.Status.Open"}}</span>{{/if}}
       </div>
 
       <div class="sr-body">
@@ -41,20 +41,27 @@
           <div class="sr-titleline">
             <span class="sr-num">#{{this.number}}</span>
             <span class="sr-title">{{this.title}}</span>
+            {{#if this.isDone}}<span class="sr-done">{{localize "session-ratings.Status.Done"}}</span>{{/if}}
           </div>
           <div class="sr-score {{#unless this.hasScore}}muted{{/unless}}">
             <i class="fa-solid fa-star"></i>
             <span class="sr-score-val">{{this.overall}}</span>
-            <span class="sr-score-max">/ {{../max}}</span>
+            <span class="sr-score-max">/ {{this.scale}}</span>
           </div>
         </div>
 
+        {{#if this.summary}}
         <div class="sr-meta">
-          <span><i class="fa-regular fa-calendar"></i> {{this.date}}</span>
-          <span><i class="fa-solid fa-user-check"></i> {{localize "session-ratings.App.VotesCount"}}: {{this.count}}</span>
-          {{#if this.youVoted}}<span class="sr-you"><i class="fa-solid fa-check"></i> {{localize "session-ratings.App.YouVoted"}}</span>{{/if}}
+          <span>{{this.summary}}</span>
+          {{#if this.isDone}}
+          <button type="button" class="sr-toggle" data-action="toggleSessions" aria-expanded="{{this.showSessions}}">
+            <i class="fa-solid fa-chevron-{{#if this.showSessions}}up{{else}}down{{/if}}"></i>
+          </button>
+          {{/if}}
         </div>
+        {{/if}}
 
+        {{#if this.showSessions}}
         {{#if this.description}}<p class="sr-desc">{{this.description}}</p>{{/if}}
 
         {{#if this.criteria.length}}
@@ -69,21 +76,42 @@
         </div>
         {{/if}}
 
+        <ol class="sr-sessions">
+          {{#each this.sessions}}
+          <li class="sr-session{{#if this.isOpen}} open{{/if}}" data-session-id="{{this.id}}">
+            <span class="sr-session-name">{{this.label}} · {{this.date}}</span>
+            <span class="sr-session-meta">
+              {{#if this.isOpen}}{{localize "session-ratings.Status.Open"}} · {{/if}}{{localize "session-ratings.App.VotesCount"}}: {{this.count}}
+              {{#if this.youVoted}} · <span class="sr-you"><i class="fa-solid fa-check"></i> {{localize "session-ratings.App.YouVoted"}}</span>{{/if}}
+            </span>
+            <span class="sr-session-score">{{#unless this.isOpen}}{{this.overall}}{{/unless}}</span>
+            <span class="sr-session-actions">
+              {{#if this.isOpen}}
+                {{#unless ../../isGM}}<button type="button" class="sr-btn primary" data-action="vote"><i class="fa-solid fa-star"></i> {{localize "session-ratings.App.Vote"}}</button>{{/unless}}
+                {{#if ../../isGM}}<button type="button" class="sr-btn" data-action="closeVote"><i class="fa-solid fa-lock"></i> {{localize "session-ratings.App.CloseVote"}}</button>{{/if}}
+              {{/if}}
+              {{#if ../../isGM}}<button type="button" class="sr-btn" data-action="voters" title="{{localize "session-ratings.App.Voters"}}"><i class="fa-solid fa-users"></i></button>{{/if}}
+            </span>
+          </li>
+          {{else}}
+          <li class="sr-session sr-session-none">{{localize "session-ratings.App.NoSessions"}}</li>
+          {{/each}}
+        </ol>
+        {{/if}}
+
+        {{#if ../isGM}}
         <div class="sr-actions">
-          {{#if this.isOpen}}
-            <button type="button" class="sr-btn primary" data-action="vote"><i class="fa-solid fa-star"></i> {{localize "session-ratings.App.Vote"}}</button>
+          {{#if this.isDone}}
+            <button type="button" class="sr-btn" data-action="reopenChapter"><i class="fa-solid fa-rotate-left"></i> {{localize "session-ratings.App.ReopenChapter"}}</button>
+          {{else}}
+            {{#unless this.hasOpen}}<button type="button" class="sr-btn" data-action="rateSession"><i class="fa-solid fa-bullhorn"></i> {{localize "session-ratings.App.RateSession"}}</button>{{/unless}}
+            {{#if this.canFinish}}<button type="button" class="sr-btn" data-action="finishChapter"><i class="fa-solid fa-flag-checkered"></i> {{localize "session-ratings.App.FinishChapter"}}</button>{{/if}}
           {{/if}}
-          {{#if ../isGM}}
-            {{#if this.isOpen}}
-              <button type="button" class="sr-btn" data-action="closeVote"><i class="fa-solid fa-lock"></i> {{localize "session-ratings.App.CloseVote"}}</button>
-            {{else}}
-              <button type="button" class="sr-btn" data-action="openVote"><i class="fa-solid fa-bullhorn"></i> {{localize "session-ratings.App.OpenVote"}}</button>
-            {{/if}}
-            <button type="button" class="sr-btn" data-action="voters" title="{{localize "session-ratings.App.Voters"}}"><i class="fa-solid fa-users"></i></button>
-            <button type="button" class="sr-btn" data-action="editChapter" title="{{localize "session-ratings.Form.EditTitle"}}"><i class="fa-solid fa-pen"></i></button>
-            <button type="button" class="sr-btn danger" data-action="deleteChapter" title="{{localize "session-ratings.App.Delete"}}"><i class="fa-solid fa-trash"></i></button>
-          {{/if}}
+          <span class="sr-gap"></span>
+          <button type="button" class="sr-btn" data-action="editChapter" title="{{localize "session-ratings.Form.EditTitle"}}"><i class="fa-solid fa-pen"></i></button>
+          <button type="button" class="sr-btn danger" data-action="deleteChapter" title="{{localize "session-ratings.App.Delete"}}"><i class="fa-solid fa-trash"></i></button>
         </div>
+        {{/if}}
       </div>
     </article>
     {{/each}}

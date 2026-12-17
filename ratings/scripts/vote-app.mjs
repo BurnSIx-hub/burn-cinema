@@ -1,6 +1,6 @@
-/** Player-facing rating dialog (ApplicationV2). One chapter, N criteria × 10 stars. */
+/** Player-facing rating dialog (ApplicationV2). One session of a chapter, N criteria × scale stars. */
 
-import { getChapter, i18n, MAX_SCORE, mean, fmtScore, getMyVote, setMyVote } from "./store.mjs";
+import { getSession, i18n, mean, fmtScore, getMyVote, setMyVote } from "./store.mjs";
 import { sendVote } from "./socket.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
@@ -29,36 +29,42 @@ export class VoteApp extends HandlebarsApplicationMixin(ApplicationV2) {
     form: { template: "modules/burn-cinema/ratings/templates/vote.hbs" }
   };
 
-  constructor(chapterId, options = {}) {
+  constructor(sid, options = {}) {
     super(options);
-    this.chapterId = chapterId;
-    /** @type {Record<string, number>} criterion label → chosen 1..10 */
+    this.sid = sid;
+    /** @type {Record<string, number>} criterion label → chosen 1..scale */
     this.scores = {};
   }
 
-  /** Only one vote dialog at a time, keyed per chapter. */
+  /** Only one vote dialog at a time, keyed per session. */
   static current = null;
 
-  static open(chapterId) {
-    if (!getChapter(chapterId)) return;
+  static open(sid) {
+    if (!getSession(sid)) return;
     const old = VoteApp.current;
-    if (old?.chapterId === chapterId) return old.render({ force: true });
+    if (old?.sid === sid) return old.render({ force: true });
     old?.close();
-    return (VoteApp.current = new VoteApp(chapterId)).render({ force: true });
+    return (VoteApp.current = new VoteApp(sid)).render({ force: true });
   }
 
   async _prepareContext() {
-    const ch = getChapter(this.chapterId);
+    const { chapter: ch, session: s } = getSession(this.sid) ?? {};
     // Preload this player's previous vote (kept privately in this browser).
-    const prev = getMyVote(this.chapterId) ?? {};
-    if (!this.rendered) this.scores = { ...prev }; // поставленные звёзды перерисовку переживают
+    const prev = getMyVote(this.sid) ?? {};
+    const labels = ch?.criteria ?? [];
+    // Поставленные звёзды перерисовку переживают; имена, которых в главе больше нет, отпадают.
+    if (!this.rendered) this.scores = { ...prev };
+    for (const l of Object.keys(this.scores)) if (!labels.includes(l)) delete this.scores[l];
+    this.scale = ch?.scale ?? 10;
+    this.look = look(ch, s);
     return {
       title: ch?.title ?? "",
       number: ch?.number ?? 0,
+      session: s?.number ?? 0,
       poster: ch?.poster || "",
       description: ch?.description || "",
-      criteria: (ch?.criteria ?? []).map((label) => ({ label })),
-      max: MAX_SCORE,
+      criteria: labels.map((label) => ({ label })),
+      max: this.scale,
       hasVoted: !!Object.keys(prev).length
     };
   }
@@ -68,12 +74,12 @@ export class VoteApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const root = this.element;
     if (!root) return;
 
-    // Build 10 clickable stars per criterion row.
+    // Build `scale` clickable stars per criterion row.
     for (const row of root.querySelectorAll(".sr-crit")) {
       const label = row.dataset.crit;
       const holder = row.querySelector(".sr-stars");
       holder.innerHTML = "";
-      for (let n = 1; n <= MAX_SCORE; n++) {
+      for (let n = 1; n <= this.scale; n++) {
         const star = document.createElement("i");
         star.className = "fa-solid fa-star sr-star";
         star.dataset.value = String(n);
@@ -114,7 +120,7 @@ export class VoteApp extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   static async #onSubmit(event, form, formData) {
-    const ch = getChapter(this.chapterId);
+    const { chapter: ch, session: s } = getSession(this.sid) ?? {};
     const criteria = ch?.criteria ?? [];
     // Require every criterion to be rated.
     const missing = criteria.filter((l) => !this.scores[l]);
@@ -123,10 +129,10 @@ export class VoteApp extends HandlebarsApplicationMixin(ApplicationV2) {
       return; // keep the form open
     }
     // Голос пишет ГМ: нет его или голосование уже закрыто — не благодарим, а говорим как есть.
-    if (ch?.status !== "open") return void ui.notifications?.warn(i18n("Notify.VoteClosed"));
+    if (s?.status !== "open") return void ui.notifications?.warn(i18n("Notify.VoteClosed"));
     if (!game.users.activeGM) return void ui.notifications?.warn(i18n("Notify.VoteNoGM"));
-    if (!(await sendVote(this.chapterId, this.scores))) return;
-    await setMyVote(this.chapterId, { ...this.scores }); // private local mirror
+    if (!(await sendVote(this.sid, this.scores))) return;
+    await setMyVote(this.sid, { ...this.scores }); // private local mirror
     ui.notifications?.info(i18n("Vote.Thanks"));
     this.close();
   }
@@ -141,8 +147,23 @@ export class VoteApp extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 }
 
-export const openVoteDialog = (chapterId) => VoteApp.open(chapterId);
+export const openVoteDialog = (sid) => VoteApp.open(sid);
 
-export function closeVoteDialog(chapterId) {
-  if (VoteApp.current?.chapterId === chapterId) VoteApp.current.close();
+export function closeVoteDialog(sid) {
+  if (VoteApp.current?.sid === sid) VoteApp.current.close();
+}
+
+/** То, что окно показывает о главе: чужой голос его не меняет. */
+const look = (ch, s) => JSON.stringify([ch?.title, ch?.poster, ch?.description, ch?.scale, ch?.criteria, s?.number]);
+
+/**
+ * Настройка глав пишется при каждом голосе. Окно перерисовывается, только если
+ * поменялась сама глава (критерии, шкала, название); удалённая сессия — закрыть.
+ */
+export function refreshVoteDialog() {
+  const app = VoteApp.current;
+  if (!app?.rendered) return;
+  const hit = getSession(app.sid);
+  if (!hit) return void app.close();
+  if (look(hit.chapter, hit.session) !== app.look) app.render();
 }

@@ -2,7 +2,7 @@
   <div class="sr-vote-head">
     {{#if poster}}<img class="sr-vote-poster" src="{{poster}}" alt="" />{{/if}}
     <div class="sr-vote-headtext">
-      <div class="sr-vote-num">{{localize "session-ratings.Vote.Chapter"}} #{{number}}</div>
+      <div class="sr-vote-num">{{localize "session-ratings.Vote.Chapter"}} #{{number}} · {{localize "session-ratings.Vote.Session" n=session}}</div>
       <h2 class="sr-vote-title">{{title}}</h2>
       {{#if description}}<p class="sr-vote-desc">{{description}}</p>{{/if}}
     </div>

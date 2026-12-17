@@ -585,6 +585,12 @@ function check(name, cond, detail = "") {
   await runNarratorTests(check);
 }
 
+// 16. Оценки глав (ratings/)
+{
+  const { runRatingsTests } = await import("./ratings-selftest.mjs");
+  await runRatingsTests(check);
+}
+
 console.log(`ELS selftest: ${passed} прошло, ${failures.length} не прошло`);
 for (const f of failures) console.log(`  ✗ ${f}`);
 process.exit(failures.length ? 1 : 0);

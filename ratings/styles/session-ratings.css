@@ -154,6 +154,28 @@
 .sr-btn.primary:hover { filter: brightness(1.08); }
 .sr-btn.danger:hover { border-color: #c0392b; color: #ff6f61; }
 
+.sr-actions .sr-gap { flex: 1 1 auto; }
+.sr-done { flex: 0 0 auto; font-size: 10px; color: var(--sr-muted); border: 1px solid var(--sr-line); border-radius: 3px; padding: 0 5px; }
+.sr-card.status-done { opacity: .92; }
+.sr-meta { align-items: center; }
+.sr-toggle { width: auto; flex: 0 0 auto; background: none; border: none; color: var(--sr-muted); padding: 0 4px; line-height: 1; cursor: pointer; }
+.sr-toggle:hover { color: var(--sr-gold); }
+
+/* ---------------------------------------------------------------- sessions -- */
+
+.sr-sessions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.sr-session {
+  display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto auto;
+  align-items: center; gap: 8px; padding: 5px 0; border-top: 1px solid var(--sr-line); font-size: 12px;
+}
+.sr-session.open .sr-session-name { color: var(--sr-gold); }
+.sr-session-name { font-weight: 600; white-space: nowrap; }
+.sr-session-meta { color: var(--sr-muted); font-size: 11px; min-width: 0; overflow-wrap: anywhere; }
+.sr-session-score { font-weight: 800; font-variant-numeric: tabular-nums; }
+.sr-session-actions { display: flex; gap: 4px; justify-content: flex-end; }
+.sr-session-actions .sr-btn { padding: 2px 8px; }
+.sr-session-none { display: block; color: var(--sr-muted); font-style: italic; }
+
 /* ------------------------------------------------------------- vote dialog -- */
 
 .session-ratings-vote .window-content { background: var(--sr-bg); color: var(--sr-text); }
@@ -195,6 +217,26 @@
 .sr-file-row { display: flex; gap: 6px; }
 .sr-file-row input { flex: 1 1 auto; }
 .sr-file-pick { flex: 0 0 auto; width: auto; cursor: pointer; }
+
+/* ---------------------------------------------------------- criteria edit -- */
+
+.sr-crit-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.sr-note { font-size: 11px; color: var(--color-text-secondary, #888); font-weight: 400; margin: 0; }
+.sr-note.warn { color: #d9a441; }
+.sr-crit-edit { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.sr-crit-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+.sr-crit-item.dragging { opacity: .45; }
+.sr-crit-grip { cursor: grab; opacity: .6; padding: 0 2px; }
+.sr-crit-item .sr-crit-x { width: 28px; flex: 0 0 auto; padding: 0; }
+.sr-crit-item.removed input { text-decoration: line-through; opacity: .55; }
+.sr-crit-drop { grid-column: 2 / -1; font-size: 11px; color: #d9a441; }
+.sr-crit-fixed { grid-column: 1 / -1; padding: 2px 0; }
+.sr-crit-add { display: flex; gap: 6px; margin-top: 2px; }
+.sr-crit-add input { flex: 1 1 auto; min-width: 0; }
+.sr-crit-addbtn { flex: 0 0 auto; width: auto; white-space: nowrap; }
+.sr-defaults { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 10px; font-size: 12px; }
+.sr-defaults label { display: flex; align-items: center; gap: 4px; }
+.sr-use-default { flex: 0 0 auto; width: auto; white-space: nowrap; }
 
 /* ----------------------------------------------------------- voters dialog -- */
 

@@ -1,9 +1,10 @@
 /** Module entry: settings, scene control button, socket wiring, public API. */
 
-import { MODULE_ID, SETTING_CHAPTERS, SETTING_CRITERIA, SETTING_MYVOTES, migrateLegacy, getOpenChapter, getMyVote, i18n } from "./store.mjs";
+import { MODULE_ID, SETTING_CHAPTERS, SETTING_CRITERIA, SETTING_SCALE, SETTING_MYVOTES, migrateLegacy, getOpenSession, getMyVote, i18n } from "./store.mjs";
+import { SCALES, DEFAULT_SCALE } from "./logic.mjs";
 import { SECRET_SETTING } from "./crypto.mjs";
 import { ManagerApp } from "./manager-app.mjs";
-import { openVoteDialog, closeVoteDialog } from "./vote-app.mjs";
+import { openVoteDialog, closeVoteDialog, refreshVoteDialog } from "./vote-app.mjs";
 import { wireSocket } from "./socket.mjs";
 
 // i18nInit (not init): translations are loaded here, so setting labels resolve.
@@ -22,6 +23,16 @@ Hooks.once("i18nInit", () => {
     config: true,
     type: String,
     default: i18n("Defaults.Criteria")
+  });
+
+  game.settings.register(MODULE_ID, SETTING_SCALE, {
+    name: i18n("Settings.Scale.Name"),
+    hint: i18n("Settings.Scale.Hint"),
+    scope: "world",
+    config: true,
+    type: Number,
+    choices: Object.fromEntries(SCALES.map((n) => [n, i18n("Form.ScaleN", { n })])),
+    default: DEFAULT_SCALE
   });
 
   // AES key for encrypting raw votes — client scope: stays in the GM's browser,
@@ -59,7 +70,9 @@ Hooks.on("getSceneControlButtons", (controls) => {
 
 // Запись глав приходит всем клиентам — по ней и обновляется открытое окно.
 for (const hook of ["createSetting", "updateSetting"]) Hooks.on(hook, (setting) => {
-  if (setting?.key === `${MODULE_ID}.${SETTING_CHAPTERS}`) ManagerApp.refresh();
+  if (setting?.key !== `${MODULE_ID}.${SETTING_CHAPTERS}`) return;
+  ManagerApp.refresh();
+  refreshVoteDialog();
 });
 
 Hooks.once("setup", () => wireSocket({ open: openVoteDialog, close: closeVoteDialog }));
@@ -69,11 +82,11 @@ Hooks.once("ready", async () => {
 
   // Зашёл или перезагрузился, когда голосование уже идёт: команда открыть окно прошла без него.
   if (!game.user.isGM) {
-    const ch = getOpenChapter();
-    if (ch && !getMyVote(ch.id)) openVoteDialog(ch.id);
+    const open = getOpenSession();
+    if (open && !getMyVote(open.session.id)) openVoteDialog(open.session.id);
   }
 
-  // Encrypt any legacy plaintext votes on the GM's first load of this version.
+  // Главы-одиночки → главы с сессиями; открытые голоса 0.1.x — в шифр.
   if (game.user.isGM) {
     try {
       await migrateLegacy();

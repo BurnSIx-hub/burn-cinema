@@ -2,6 +2,8 @@
   "ELS.ModuleName": "Epic Loading Screens",
   "ELS.Loading": "Загрузка...",
   "ELS.StillLoading": "Карта ещё грузится. Щёлкните, чтобы скрыть экран.",
+  "ELS.LoadFailed": "Карта не загрузилась",
+  "ELS.Reload": "Перезагрузить страницу",
   "ELS.DefaultTipPrefix": "Запись о мире",
   "ELS.Untitled": "Без названия",
   "ELS.Edit": "Редактировать",

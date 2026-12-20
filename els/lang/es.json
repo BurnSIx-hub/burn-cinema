@@ -2,6 +2,8 @@
   "ELS.ModuleName": "Epic Loading Screens",
   "ELS.Loading": "Cargando...",
   "ELS.StillLoading": "El mapa aún se está cargando. Haz clic para ocultar esta pantalla",
+  "ELS.LoadFailed": "El mapa no se ha cargado",
+  "ELS.Reload": "Recargar la página",
   "ELS.DefaultTipPrefix": "Nota de trasfondo",
   "ELS.Untitled": "Sin título",
   "ELS.Edit": "Editar",

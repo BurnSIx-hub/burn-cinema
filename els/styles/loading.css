@@ -122,6 +122,24 @@
 }
 #els-loading-overlay.els-stalled { cursor: pointer; }
 #els-loading-overlay.els-stalled .els-stall-label { opacity: 1; }
+.els-help {
+  display: none;
+  width: auto;
+  height: auto;
+  padding: 8px 18px;
+  font-family: 'Alegreya', serif;
+  font-size: 15px;
+  line-height: 1.3;
+  color: rgba(255,248,230,0.92);
+  background: rgba(0,0,0,0.55);
+  border: 1px solid rgba(255,248,230,0.45);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.els-help:hover { background: rgba(60,48,30,0.85); border-color: rgba(255,248,230,0.80); }
+#els-loading-overlay.els-helping .els-help { display: block; }
+/* Карта не загрузилась: «Загрузка…» и кольцо тут врали бы */
+#els-loading-overlay.els-helping :is(.els-spinner-ring, .els-spinner-label) { display: none; }
 
 /* ── Название сцены ──────────────────────────────────────── */
 #els-scene-name {

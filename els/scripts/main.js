@@ -2,6 +2,7 @@
 
 import { mayLeave } from "../../scripts/ask-close.mjs";
 import { askSure } from "../../scripts/ask-sure.mjs";
+import { net, reachable, watchLoading } from "./loader.mjs";
 
 // ═══════════════════════════════════════════════════════════════
 //  НАСТРОЙКИ ПО УМОЛЧАНИЮ
@@ -16,7 +17,15 @@ const AHEAD_MS           = 3000; // за сколько до смены гото
 const IDLE_TICKS         = 8; // столько смен подряд ждём, не откроется ли у кого экран
 const SOCKET             = "module.burn-cinema"; // канал общий с другими частями, наши сообщения — els.*
 const STALL_MS           = 15000; // столько ждём canvasReady, потом смотрим, грузится ли ещё холст
-const WATCH_MS           = 2000;  // шаг повторной проверки, пока холст грузится
+const WATCH_MS           = 2000;  // шаг проверки, что с холстом
+const DEAD_TICKS         = 30;    // столько проверок подряд холст «грузится», а ничего не происходит
+const REDRAWS            = 2;     // столько раз сами перерисовываем упавшую карту
+const HOLD_MS            = 3000;  // картинка стоит не меньше, что бы ни прислали
+const CALM_MS            = 150;   // замер, не подвисает ли страница
+const SETTLE_MS          = 5000;  // дольше не ждём, чтобы страница перестала подвисать
+const DRAW_MS            = 20000; // столько ждём, пока другие модули закончат со своей картой
+const MISSES             = 4;     // столько вопросов ведущего без ответа — и этого игрока не ждём
+const RELOAD_GAP_MS      = 10 * 60000; // чаще сами страницу не перезагружаем
 
 const MODULE_ID = "epic-loading-screens";
 
@@ -163,18 +172,23 @@ const ELS = {
   overlay: null, bg: null, bgNext: null,
   spinner: null, sceneName: null,
   tipsBar: null, tipPrefix: null, tipText: null,
-  progressBar: null, stallLabel: null,
+  progressBar: null, stallLabel: null, helpBtn: null,
 
   _ready:        false,
   _minDone:      false,
   _stalled:      false,
   _stopCycleFn:  null,
   _onStep:       null,
+  _onAsk:        null,
   _aheadTimer:   null,
+  _pic:          null,  // картинка на экране: { src, at }
+  _holdTimer:    null,
   _fade:         null,  // идущая смена картинки: { timer }
   _minTimer:     null,
   _cleanupTimer: null,
-  _fallbackTimer: null,
+  _shownAt:      0,
+  _readyAt:      0,
+  _settleTimer:  null,
 
   _build() {
     if (this.overlay) return;
@@ -187,6 +201,7 @@ const ELS = {
         <div class="els-spinner-ring"></div>
         <div class="els-spinner-label">${L("Loading")}</div>
         <div class="els-stall-label"></div>
+        <button type="button" class="els-help">${L("Reload")}</button>
       </div>
       <div id="els-scene-name"></div>
       <div id="els-tips-bar">
@@ -207,9 +222,13 @@ const ELS = {
     this.tipText     = el.querySelector(".els-tip-text");
     this.progressBar = el.querySelector("#els-progress-fill");
     this.stallLabel  = el.querySelector(".els-stall-label");
+    this.helpBtn     = el.querySelector(".els-help");
+    this.helpBtn.addEventListener("click", (ev) => { ev.stopPropagation(); _reloadPage(true); });
     // Долгая загрузка: щелчок убирает экран, чтобы игрок добрался до чата
     el.addEventListener("click", () => { if (this._stalled) this._hide(); });
   },
+
+  get visible() { return !!this.overlay?.classList.contains("els-visible"); },
 
   /** stamp — отметка активации, общая для всех клиентов: см. stampOf */
   show(scene, stamp = stampOf(scene)) {
@@ -222,10 +241,12 @@ const ELS = {
     // раньше времени, а отложенная очистка после скрытия стирала новый фон
     clearTimeout(this._minTimer);
     clearTimeout(this._cleanupTimer);
-    clearTimeout(this._fallbackTimer);
-    this._fallbackTimer = null;
     this._setStalled(false);
-    this._clearBg();
+    this._shownAt = performance.now();
+    clearTimeout(this._settleTimer);
+    this._settleTimer = null;
+    // Экран ещё стоит, а карту сменили снова: картинку не снимаем, её сменит _present
+    if (!this.visible) this._clearBg();
 
     const section  = getSectionForScene(scene);
     const fadeMs   = game.settings.get(MODULE_ID, "fadeMs")   ?? DEFAULT_FADE_MS;
@@ -262,43 +283,44 @@ const ELS = {
     // Минимальный таймер
     this._minTimer = setTimeout(() => { this._minDone = true; this._tryHide(); }, minSecs * 1000);
 
-    this._fallbackTimer = setTimeout(() => this._watch(), STALL_MS);
+    Guard.fresh();
   },
 
-  // Сторож на случай, когда canvasReady не приходит. Раньше через 15 сек оверлей
-  // скрывался безусловно, а большая карта у игрока на медленной связи грузится
-  // дольше: под оверлеем оказывался снимок прошлой сцены, который Foundry v14
-  // держит до конца загрузки, — выглядело как зависание до F5. Теперь, пока
-  // холст грузится, оверлей стоит; скрываем, только если загрузки нет вовсе
-  // (активировали уже открытую сцену, сцену удалили, отрисовка упала).
-  _watch() {
-    this._fallbackTimer = null;
-    if (!this.overlay?.classList.contains("els-visible")) return;
-    if (canvas?.loading || _catchUpTimer || _catchUp()) {
-      this._setStalled(true);
-      this._fallbackTimer = setTimeout(() => this._watch(), WATCH_MS);
-      return;
+  /** Карту не спасти, а страницу самим не перезагрузить: говорим как есть и даём кнопку. */
+  fail() {
+    this._build();
+    if (!this.visible) {
+      clearTimeout(this._cleanupTimer);
+      this._clearBg();
+      this.overlay.classList.add("els-visible");
     }
-    console.warn("[ELS] Fallback: принудительное скрытие оверлея (canvasReady не пришёл)");
-    this._hide();
+    this.spinner?.classList.add("els-spinner-visible"); // надпись и кнопка лежат внутри него
+    this._ready = false;
+    this._minDone = true;
+    this._setStalled(true, true, "LoadFailed");
   },
 
-  _setStalled(on) {
+  _setStalled(on, help = false, text = "StillLoading") {
     this._stalled = on;
     this.overlay?.classList.toggle("els-stalled", on);
-    if (on && this.stallLabel) this.stallLabel.textContent = L("StillLoading");
+    this.overlay?.classList.toggle("els-helping", on && help);
+    if (on && this.stallLabel) this.stallLabel.textContent = L(text);
   },
 
   // ── Слайды: порядок случайный, но у всех один; когда сменить — решает Lead ──
   _startCycle(images, tips, fadeMs, stamp) {
     const imgs = shuffleBy(images, stamp.seed);
+    // Карту сменили при открытом экране: начинаем с картинки, которая уже у всех стоит
+    if (imgs.includes(stamp.pic)) imgs.unshift(...imgs.splice(imgs.indexOf(stamp.pic), 1));
+    if (!imgs.length) this._clearBg();
     const tps  = shuffleBy(tips, stamp.seed + 1);
 
     let active = true;
     const alive = () => active;
     // Свёрнутая вкладка картинок не рисует и не раскодирует: её не ждём
     let ready = 0;
-    const report = () => tell(stamp, document.hidden ? { away: true } : { ready });
+    const state = () => (document.hidden ? { away: true } : { ready });
+    const report = () => tell(stamp, state());
     document.addEventListener("visibilitychange", report);
     this._stopCycleFn = () => {
       active = false;
@@ -321,17 +343,14 @@ const ELS = {
       return pics.get(src).ok;
     };
 
-    let want = -1, current = null;
+    let want = -1;
     const showImage = async (i) => {
       if (!imgs.length || i === want) return;
       want = i;
       clearTimeout(this._aheadTimer);
       const src = imgs[i % imgs.length], ok = await pic(src);
       if (!active || i !== want) return;
-      if (ok && src !== current) {
-        current ? this._crossfade(src, fadeMs) : this._setBg(src, alive);
-        current = src;
-      }
+      if (ok) this._present(src, fadeMs, alive);
       if (imgs.length < 2) return;
       // Следующую качаем, только когда эта уже на экране: по одной, чтобы не отнимать
       // канал у карты. О битой тоже докладываем — иначе из-за неё встали бы все.
@@ -355,6 +374,25 @@ const ELS = {
       }, first ? 350 : fadeMs * 0.6);
     };
 
+    // Отвечаем ведущему, только когда страница не подвисает: иначе шаг дошёл бы до неё
+    // через несколько секунд, а у остальных картинка уже сменилась бы
+    let asked = null;
+    this._onAsk = ({ id, n }) => {
+      if (id !== stamp.id || n === asked) return;
+      asked = n;
+      let calm = 0, tries = 0;
+      const probe = () => {
+        const t = performance.now();
+        setTimeout(() => {
+          if (!active) return;
+          calm = performance.now() - t < CALM_MS * 2 ? calm + 1 : 0;
+          // Слабый ПК может дёргаться всё время: после 20 замеров отвечаем как есть
+          calm >= 3 || ++tries >= 20 ? tell(stamp, { ok: n, ...state() }) : probe();
+        }, CALM_MS);
+      };
+      probe();
+    };
+
     this._onStep = (step) => {
       if (step.id !== stamp.id) return;
       showImage(step.i);
@@ -367,17 +405,29 @@ const ELS = {
   _stopCycle() {
     if (this._stopCycleFn) { this._stopCycleFn(); this._stopCycleFn = null; }
     clearTimeout(this._aheadTimer);
-    clearTimeout(this._fade?.timer);
-    this._onStep = this._aheadTimer = this._fade = null;
+    clearTimeout(this._holdTimer);
+    this._settle();
+    this._onStep = this._onAsk = this._aheadTimer = this._holdTimer = null;
   },
 
   // ── Работа с фоном ────────────────────────────────────────
   // Сюда приходят только раскодированные картинки; alive() — тот ли ещё показ.
-  _setBg(src, alive) {
+  // Все смены идут через _present: чаще раза в HOLD_MS картинка не меняется, из
+  // пришедших подряд остаётся последняя.
+  _present(src, fadeMs, alive) {
+    clearTimeout(this._holdTimer);
+    if (!alive() || this._pic?.src === src) return;
+    const wait = this._pic ? this._pic.at + HOLD_MS - performance.now() : 0;
+    if (wait > 0) { this._holdTimer = setTimeout(() => this._present(src, fadeMs, alive), wait); return; }
+    this._pic ? this._crossfade(src, fadeMs) : this._setBg(src);
+    this._pic = { src, at: performance.now() };
+  },
+
+  _setBg(src) {
     const el = this.bg;
     if (!el) return;
     el.style.backgroundImage = `url("${src}")`;
-    requestAnimationFrame(() => requestAnimationFrame(() => { if (alive()) el.classList.add("els-bg-visible"); }));
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (this._pic) el.classList.add("els-bg-visible"); }));
   },
 
   _crossfade(src, fadeMs) {
@@ -410,6 +460,8 @@ const ELS = {
   },
 
   _clearBg() {
+    clearTimeout(this._fade?.timer);
+    this._pic = this._fade = null;
     if (this.bg)     { this.bg.classList.remove("els-bg-visible"); this.bg.style.backgroundImage = ""; }
     if (this.bgNext) { this.bgNext.style.transition = "none"; this.bgNext.style.opacity = "0"; this.bgNext.style.backgroundImage = ""; }
   },
@@ -437,21 +489,45 @@ const ELS = {
   // ── Скрытие ───────────────────────────────────────────────
   onSceneReady() {
     this._ready = true;
-    // Карта готова: сторож больше не нужен, экран уберёт минимальное время (до 30 с).
-    clearTimeout(this._fallbackTimer);
-    this._fallbackTimer = null;
+    this._readyAt = performance.now();
+    Guard.gave = false; // ожила: упадёт снова — снова поможем
+    _freeSnapshot();
+    this._setStalled(false);
     this._finishProgress();
     setTimeout(() => this._tryHide(), 350);
   },
 
   _tryHide() {
-    if (this._ready && this._minDone) this._hide();
+    if (this._ready && this._minDone) this._settleDown();
+  },
+
+  // Карта готова, но страница ещё подвисает на первых кадрах, а другой модуль мог не
+  // закончить: FA Nexus после загрузки доделывает свои плитки и рисует карту ещё раз.
+  // Открываем, когда Canvas#draw со всеми обёртками завершился и всё улеглось.
+  // Карта готова, а ядро ещё «грузит» — оно ждёт скрипты областей; те могут ждать ответа
+  // в окне, которое закрыл бы наш экран, поэтому долго тут не стоим.
+  _settleDown(calm = 0, since = performance.now()) {
+    if (this._settleTimer && !calm) return; // уже ждём
+    const drawing = () => _drawing > 0 && performance.now() - this._readyAt < (canvas.loading ? SETTLE_MS : DRAW_MS);
+    if (document.hidden && canvas?.ready && !drawing()) return this._hide(); // в свёрнутой вкладке таймеры и так редкие
+    const t = performance.now();
+    this._settleTimer = setTimeout(() => {
+      this._settleTimer = null;
+      if (!this.visible) return;
+      // Рисуется снова: canvasReady придёт ещё раз, а нет — поднимет сторож
+      if (!canvas?.ready) { this._ready = false; return Guard.start(); }
+      if (drawing()) return this._settleDown();
+      const n = performance.now() - t < CALM_MS * 2 ? calm + 1 : 0;
+      if (n >= 3 || performance.now() - since >= SETTLE_MS) return this._hide();
+      this._settleDown(n, since);
+    }, CALM_MS);
   },
 
   _hide() {
     this._stopCycle();
-    if (this._fallbackTimer) { clearTimeout(this._fallbackTimer); this._fallbackTimer = null; }
-    if (!this.overlay?.classList.contains("els-visible")) return; // уже скрыт — вторая очистка стёрла бы следующий показ
+    clearTimeout(this._settleTimer);
+    this._settleTimer = null;
+    if (!this.visible) return; // уже скрыт — вторая очистка стёрла бы следующий показ
     this._setStalled(false);
     this.spinner?.classList.remove("els-spinner-visible");
     this.tipsBar?.classList.remove("els-tips-visible");
@@ -1215,6 +1291,7 @@ class ELSSectionEditApp extends foundry.applications.api.ApplicationV2 {
 //  РЕГИСТРАЦИЯ + ХУКИ
 // ═══════════════════════════════════════════════════════════════
 Hooks.once("init", () => {
+  watchLoading();
   const reg = (key, type, def, onChange) => game.settings.register(MODULE_ID, key,
     { scope: "world", config: false, type, default: def, onChange });
 
@@ -1278,37 +1355,49 @@ const TAB = uid();
 let _stamp = null;
 const stampOf = (scene, options, userId = null) => {
   const seed = scene?._stats?.modifiedTime ?? 0;
-  return { id: `${scene?.id}.${seed}`, seed, lead: userId, mine: !!userId && options?.elsTab === TAB };
+  return { id: `${scene?.id}.${seed}`, seed, pic: options?.elsPic, lead: userId, mine: !!userId && options?.elsTab === TAB };
 };
 
 Hooks.on("preUpdateScene", (_scene, changes, options) => {
-  if (changes.active) options.elsTab = TAB;
+  if (!changes.active) return;
+  options.elsTab = TAB;
+  // Экран уже открыт — новый показ у всех продолжит с той же картинки
+  if (ELS._pic && ELS.visible) options.elsPic = ELS._pic.src;
 });
 
 // Раньше каждый листал сам, по часам сервера: у кого следующая картинка не успела
 // скачаться, тот оставался на прежней, и за столом видели разное. Теперь ведущая
 // вкладка ждёт, пока следующая картинка будет готова у всех, чей экран ещё открыт.
+// Перед каждой сменой он ещё и спрашивает, отвечает ли страница: пока рисуется карта,
+// она подвисает на секунды и шаг увидит с опозданием.
 let _step = { id: null, i: 0, t: 0 }; // последний шаг: i — картинка, t — запись
 const Lead = {
-  id: null, i: 0, t: 0, idle: 0, timer: null,
-  here: new Map(), // userId → до какой картинки он готов
+  id: null, i: 0, t: 0, n: 0, asking: false, idle: 0, timer: null,
+  here: new Map(), // userId → { ready: до какой картинки готов, away: вкладка свёрнута, ok: на какой вопрос ответил, miss: сколько вопросов без ответа }
 
   start(scene, id) {
     this.stop();
     const { images = [], tips = [] } = getSectionForScene(scene) ?? {};
     if (images.length < 2 && tips.length < 2) return;
-    Object.assign(this, { id, i: 0, t: 0, idle: 0, timer: setInterval(() => this.tick(), SLIDE_MS) });
+    Object.assign(this, { id, i: 0, t: 0, n: 0, idle: 0, timer: setInterval(() => this.tick(), SLIDE_MS) });
   },
 
   stop() {
     clearInterval(this.timer);
     this.id = this.timer = null;
+    this.asking = false;
     this.here.clear();
   },
 
-  hear(userId, { id, ready, away, done }) {
+  hear(userId, { id, ready = 0, away = false, ok, done }) {
     if (id !== this.id) return;
-    if (done) this.here.delete(userId); else this.here.set(userId, away ? Infinity : ready);
+    if (done) return this.leave(userId);
+    this.here.set(userId, { ready, away, ok: ok ?? this.here.get(userId)?.ok, miss: 0 });
+    this.step();
+  },
+
+  leave(userId) {
+    if (this.here.delete(userId)) this.step(); // его ответа больше не ждём
   },
 
   tick() {
@@ -1316,8 +1405,23 @@ const Lead = {
     // карте и отозваться позже, а с погасшим ведущим она осталась бы на первой картинке
     if (!this.here.size) return ++this.idle > IDLE_TICKS ? this.stop() : undefined;
     this.idle = 0;
+    // Не ответили на прошлый вопрос — повторяем его: экран мог открыться уже после вопроса
+    if (!this.asking) { this.asking = true; this.n++; }
+    else for (const one of this.here.values()) if (!one.away && one.ok !== this.n) one.miss++;
+    const ask = { type: "els.ask", id: this.id, n: this.n };
+    game.socket.emit(SOCKET, ask);
+    ELS._onAsk?.(ask);
+    this.step();
+  },
+
+  step() {
+    if (!this.asking || !this.here.size) return;
+    // Пропал без «вышел» (уснул ноутбук, старая версия модуля) — не ждём, пока не отзовётся
+    const awake = [...this.here.values()].filter((one) => !one.away && one.miss < MISSES);
+    if (awake.some((one) => one.ok !== this.n)) return;
+    this.asking = false;
     this.t++;
-    if ([...this.here.values()].every((ready) => ready > this.i)) this.i++;
+    if (awake.every((one) => one.ready > this.i)) this.i++;
     const step = { type: "els.step", id: this.id, i: this.i, t: this.t };
     game.socket.emit(SOCKET, step);
     onStep(step);
@@ -1338,10 +1442,18 @@ function tell({ id, lead, mine }, msg) {
 Hooks.once("setup", () => game.socket.on(SOCKET, (msg, senderId) => { // senderId подставляет сервер
   if (!game.ready) return; // пришедшее во время загрузки ядро повторит
   if (msg?.type === "els.tell") Lead.hear(senderId, msg);
-  else if (msg?.type === "els.step" && game.users.get(senderId)?.isGM) onStep(msg);
+  else if (!game.users.get(senderId)?.isGM) return;
+  else if (msg?.type === "els.ask") ELS._onAsk?.(msg);
+  else if (msg?.type === "els.step") onStep(msg);
 }));
+// Первая карта после входа: canvasTearDown для неё не приходит, а она тоже может не открыться
+Hooks.once("setup", () => {
+  if (game.settings.get("core", "noCanvas")) return;
+  watchDrawing();
+  Guard.start();
+});
 // Игрок вышел или перезагрузил страницу — остальные его не ждут
-Hooks.on("userConnected", (user, connected) => { if (!connected) Lead.here.delete(user.id); });
+Hooks.on("userConnected", (user, connected) => { if (!connected) Lead.leave(user.id); });
 
 // Scene#view не переключает сцену, пока холст грузит прошлую (canvas.loading), —
 // только предупреждает. ГМ сменил карту, пока игрок ещё грузил предыдущую, —
@@ -1349,6 +1461,7 @@ Hooks.on("userConnected", (user, connected) => { if (!connected) Lead.here.delet
 // когда холст освободится.
 let _catchUpPending = false;
 let _catchUpTimer   = null;
+let _drawSince      = null; // когда холст взялся за карту, которая ещё не готова
 
 // true — догон начат, оверлей должен остаться
 function _catchUp() {
@@ -1362,13 +1475,178 @@ function _catchUp() {
     const scene = game.scenes?.active;
     if (!scene || canvas?.scene?.id === scene.id) return ELS.onSceneReady();
     if (canvas?.loading) { _catchUpTimer = setTimeout(attempt, 100); return; }
-    if (!ELS.overlay?.classList.contains("els-visible")) ELS.show(scene, _stamp);
+    if (!ELS.visible) ELS.show(scene, _stamp);
     scene.view();
   };
   // canvasReady приходит раньше, чем Foundry снимает canvas.loading, —
   // попытка уйдёт на следующий шаг таймера
   attempt();
   return true;
+}
+
+// Canvas#draw вместе со всем, чем его обернули другие модули: сам Foundry объявляет карту
+// готовой раньше, чем они закончат.
+let _drawing = 0;
+function watchDrawing() {
+  if (!canvas) return;
+  const other = Object.hasOwn(canvas, "draw") ? canvas.draw : null; // обёртка другого модуля
+  canvas.draw = function (...args) {
+    _drawing++;
+    const done = () => { _drawing--; };
+    const job = (other ?? Object.getPrototypeOf(this).draw).apply(this, args);
+    Promise.resolve(job).then(done, done);
+    return job;
+  };
+}
+
+// Сторож: поднимает карту, которая не нарисовалась, есть экран или нет (сменили этаж,
+// Мастер заглянул в другую сцену, игрок убрал экран щелчком). Прятать экран по времени
+// нельзя: под ним снимок прошлой сцены, который Foundry v14 держит до конца загрузки, —
+// выглядит как зависание до F5. Оборванные файлы докачивает loader.mjs.
+let _stage = 0; // растёт с каждым шагом холста
+const Guard = {
+  timer: null,
+  key: null,      // какую карту стережём: сцена и этаж
+  redraws: 0,     // сколько раз уже перерисовали
+  redrawAt: -Infinity,
+  odd: 0,         // проверок подряд, когда холст стоит не на той сцене
+  idle: 0,        // проверок подряд, когда холст грузится, а ничего не происходит
+  mark: "",
+  left: 0,        // проверок подряд, когда отрисовка кончилась, а холст всё «грузится»
+  gave: false,    // сдались: дальше сами ничего не трогаем
+  own: false,     // идёт наша же перерисовка
+
+  start() { this.timer ??= setTimeout(() => this.tick(), WATCH_MS); },
+
+  /** Мастер сменил карту: счёт попыток заново. Ожидание (idle) не трогаем: холст мог встать ещё на прошлой. */
+  fresh() {
+    this.redraws = this.odd = 0;
+    this.gave = false;
+    this.start();
+  },
+
+  /** Холст взялся рисовать. Ту же карту заново не считаем: её могли начать мы сами или модуль вслед за нами. */
+  drawn(key) {
+    if (this.own) return;
+    if (key !== this.key || performance.now() - this.redrawAt > 5 * 60000) this.fresh();
+    this.key = key;
+    this.start();
+  },
+
+  // Файлы, раскодированные картинки, шаги холста: меняется хоть что-то — значит, не встал
+  progress: () => `${net.seen}|${globalThis.PIXI?.Assets?.cache?._cache?.size}|${_stage}`,
+
+  tick() {
+    this.timer = null;
+    // Отрисовка кончилась ошибкой и не сняла отметку: с ней Foundry отказывает во всех переходах до F5
+    this.left = canvas?.loading && !_drawing ? this.left + 1 : 0;
+    if (this.left >= 2) {
+      console.warn("[ELS] Отрисовка карты прервалась, а холст остался занят — освобождаем");
+      canvas.loading = false;
+    }
+    if ((canvas?.loading && !canvas.ready) || _catchUpTimer || (ELS.visible && _catchUp())) {
+      this.odd = 0;
+      const mark = this.progress();
+      this.idle = net.busy || mark !== this.mark ? 0 : this.idle + 1;
+      this.mark = mark;
+      // Холст мог застрять ещё до этого показа, на прошлой карте
+      const passed = performance.now() - Math.min(ELS._shownAt, _drawSince ?? Infinity);
+      if (ELS.visible && !this.gave && passed >= STALL_MS) ELS._setStalled(true);
+      if (this.idle >= DEAD_TICKS) this.giveUp();
+      return this.start();
+    }
+    this.idle = 0;
+    if (!game.ready && !canvas?.ready) return this.start(); // Foundry ещё не дошёл до холста
+
+    const target = ELS.visible && !this.gave ? game.scenes?.active : canvas?.scene;
+    if (!target) return ELS._hide(); // сцену удалили или сняли с показа
+    if (canvas.ready && canvas.scene?.id === target.id && (ELS._ready || !ELS.visible)) return canvas.loading ? this.start() : undefined; // всё хорошо
+    // Между updateScene и началом загрузки холст ещё стоит на прошлой сцене:
+    // верим только двум одинаковым проверкам подряд
+    if (++this.odd < 2) return this.start();
+    if (canvas.ready && canvas.scene?.id === target.id) return ELS.onSceneReady(); // готова, а canvasReady до нас не дошёл
+    this.start(); // карта может ожить и без нас: Мастер сменит сцену, игрок откроет её сам
+    // Видеокарта сбросила страницу — рисовать нечем, пока её не загрузят заново
+    if (canvas.app?.renderer?.gl?.isContextLost?.() || this.redraws >= REDRAWS) return this.giveUp();
+    if (this.gave) return;
+    this.odd = 0;
+    this.redraws++;
+    this.redrawAt = performance.now();
+    console.warn(`[ELS] Карта «${target.name}» не отрисовалась — пробуем ещё раз (${this.redraws}/${REDRAWS})`);
+    _redraw(target);
+  },
+
+  async giveUp() {
+    if (this.gave) return;
+    this.gave = true; // кнопка показана — сами уже не перезагружаем, даже если текст отправлен
+    if (!mayReload()) return ELS.fail();
+    // Связи нет — вместо карты открылась бы страница ошибки браузера: ждём сервер
+    await reachable(window.location.origin, true);
+    if (!this.gave) return; // пока ждали, карта ожила или её сменили
+    mayReload() ? _reloadPage() : ELS.fail();
+  }
+};
+
+/** Отрисовка упала: убрать недорисованное и начать заново. Scene#view тут не поможет — сцена уже «открыта». */
+async function _redraw(scene) {
+  try {
+    if (canvas.ready) return void await scene.view(); // холст цел, просто стоит на другой сцене
+    Guard.own = true;
+    try { await canvas.tearDown?.({ nextScene: scene }); } catch (err) { console.warn("[ELS]", err); }
+    finally { Guard.own = false; }
+    await canvas.draw(scene);
+  } catch (err) { console.error("[ELS]", err); }
+}
+
+// Перезагрузить страницу. Сами — только если человек ничего не пишет и мы не делали этого
+// только что: иначе карта, которая не открывается никогда, гоняла бы страницу по кругу.
+const RELOAD_KEY = "els.reloadedAt";
+// Несохранённое ищем и в свёрнутых окнах, и в соседних вкладках листов, и в окнах, вынесенных
+// из браузера. Лишний раз показать кнопку лучше, чем потерять текст.
+const EDITORS = "code-mirror, .cm-content, .ProseMirror[contenteditable=true]";
+const FIELDS  = "textarea, input, select";
+const TEXT    = "textarea, input:not([type]), input[type=text], input[type=number]";
+function writing() {
+  // Мастерская NPC и правка секции сами знают, есть ли несохранённое
+  if ([...(foundry.applications.instances?.values?.() ?? [])].some((app) => app.dirty === true || app._dirty === true)) return true;
+  const changed = (el) => (el.matches("select")
+    ? [...el.options].some((o) => o.defaultSelected) && [...el.options].some((o) => o.selected !== o.defaultSelected)
+    : /^(checkbox|radio)$/.test(el.type) ? el.checked !== el.defaultChecked
+    : !/^(hidden|button|submit|reset|range|search)$/.test(el.type) && el.value !== el.defaultValue);
+  const pages = [document, ...[...(foundry.applications.detached?.windows?.values?.() ?? [])].map((w) => w?.window?.document).filter(Boolean)];
+  return pages.some((page) => {
+    const inWindow = [...page.querySelectorAll(".application, .app.window-app")];
+    if (inWindow.some((app) => app.matches(".file-picker, .filepicker") || app.querySelector(EDITORS))) return true;
+    if (inWindow.some((app) => [...app.querySelectorAll(FIELDS)].some(changed))) return true;
+    // Окно с кнопкой сохранения могло перерисоваться вместе с набранным, тогда поле выглядит нетронутым
+    if (inWindow.some((app) => app.querySelector("[type=submit]") && app.querySelector(TEXT))) return true;
+    // Поле чата открыто всегда: важно, есть ли в нём текст
+    return [...page.querySelectorAll("#chat-message, .chat-input")].some((el) => (el.value ?? "").replace(/<(?!img)[^>]*>/g, "").trim()); // textContent у чата включает меню форматирования
+  });
+}
+const mayReload = () => !writing() && Date.now() - (Number(sessionStorage.getItem(RELOAD_KEY)) || 0) >= RELOAD_GAP_MS;
+function _reloadPage(asked = false) {
+  if (!asked) {
+    sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+    console.warn("[ELS] Карта встала насовсем — перезагружаем страницу");
+  }
+  window.location.reload();
+}
+
+// Карта готова, а снимок прошлой сцены Foundry не убрал: он ждёт кадра, который так и
+// не пришёл. Игрок видел бы старую карту до F5.
+let _snapTimer = null;
+function _freeSnapshot(seen = 0) {
+  clearTimeout(_snapTimer);
+  _snapTimer = setTimeout(() => {
+    const t = canvas?.transition;
+    if (!canvas?.ready || !t?.visible || t.isRunning || t.isLocked) return;
+    const early = document.hidden || canvas.loading; // в свёрнутой вкладке кадров нет
+    if (early || seen < 2) return _freeSnapshot(early ? 0 : seen + 1);
+    console.warn("[ELS] Снимок прошлой сцены не ушёл сам — убираем");
+    t._reset?.();
+    canvas.root.visible = true;
+  }, WATCH_MS);
 }
 
 // updateScene active:true — единственный надёжный сигнал смены сцены.
@@ -1390,6 +1668,7 @@ Hooks.on("updateScene", (scene, changes, options, userId) => {
   _stamp = stamp;
   // Хуки update* идут раньше, чем Foundry вызывает Scene#view, — отказ виден здесь
   if (canvas?.loading) _catchUpPending = true;
+  else _drawSince = null; // прошлая отрисовка кончилась, пусть и неудачей
   ELS.show(scene, _stamp);
 });
 
@@ -1397,8 +1676,11 @@ Hooks.on("updateScene", (scene, changes, options, userId) => {
 // Смена уровня тоже вызывает canvasTearDown, но canvas.scene.id остаётся прежним.
 // Поэтому показываем оверлей ТОЛЬКО если scene ID изменился.
 // И только если открывают именно активную сцену: ГМ мог просто заглянуть в другую.
-Hooks.on("canvasTearDown", (_canvas, { nextScene } = {}) => {
-  if (ELS.overlay?.classList.contains("els-visible")) return;
+Hooks.on("canvasTearDown", (_canvas, { nextScene, nextLevel } = {}) => {
+  _drawSince = performance.now();
+  _stage++;
+  Guard.drawn(`${nextScene?.id}.${nextLevel?.id}`);
+  if (ELS.visible) return;
   if (!nextScene?.active || nextScene.id === _activeSceneId) return;
   _activeSceneId = nextScene.id;
   ELS.show(nextScene);
@@ -1408,7 +1690,15 @@ Hooks.on("canvasTearDown", (_canvas, { nextScene } = {}) => {
 // Срабатывает и после смены сцены, и после смены уровня —
 // но если оверлей не показан (смена уровня), _hide() не вызовется.
 // Если догрузилась не та сцена (переход был отклонён) — оверлей остаётся до нужной.
+// После неудачной отрисовки canvasTearDown не приходит, поэтому новую карту узнаём и по canvasInit
+Hooks.on("canvasInit", () => {
+  _stage++;
+  Guard.drawn(`${canvas.scene?.id}.${canvas.level?.id}`);
+});
+Hooks.on("canvasDraw", () => { _stage++; });
 Hooks.on("canvasReady", () => {
+  _drawSince = null;
+  _stage++;
   if (_catchUp()) return;
   ELS.onSceneReady();
 });

@@ -8,9 +8,10 @@ export const FONTS = ["Alegreya", "Caveat", "Pacifico", "Palatino Linotype", "Ge
 export const ANIM_IN = ["words", "type", "fade", "scale", "top", "bottom", "instant"];
 export const ANIM_OUT = ["fade", "scale", "top", "bottom", "instant"];
 export const ALIGN = ["left", "center", "right"];
-/** Рисунок над названием главы: знак в круге и цвет линий. Первый — если не выбрано. */
+/** Рисунок над названием главы: знак в круге. Первый — если не выбрано. */
 export const SIGNS = ["star", "wave", "moon", "sword", "none"];
-export const TONES = ["gold", "ice", "blood", "moss"];
+/** До 1.7.14 цвет рисунка выбирали из готовых: в старых надписях вместо цвета стоит имя. */
+const OLD_TONE = { ice: "#8fb9d6", blood: "#cf6a5c", moss: "#97b878" };
 /** Как показать картинку или видео: во весь экран, целиком на чёрном, в рамке поверх карты. */
 export const FITS = ["cover", "contain", "frame"];
 /** Эффекты на тексте (fx.mjs). Пустое значение — без эффекта. */
@@ -46,7 +47,7 @@ function normalizeStyle(s) {
     animOut: oneOf(s.animOut, ANIM_OUT) || "fade",
     inSec: num(s.inSec, 0, 20, null),         // null — само
     sign: oneOf(s.sign, SIGNS) || SIGNS[0],
-    tone: oneOf(s.tone, TONES) || TONES[0],
+    tone: color(Object.hasOwn(OLD_TONE, s.tone) ? OLD_TONE[s.tone] : s.tone), // цвет рисунка главы
     fx: oneOf(s.fx, EFFECTS),
     power: num(s.power, 25, 200, 100),        // сила эффекта, %
   };

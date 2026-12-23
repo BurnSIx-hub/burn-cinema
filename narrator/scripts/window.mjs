@@ -1,6 +1,6 @@
 /** Нарратор: окно ГМа. Текст, экран с предпросмотром и, по желанию, боковая панель со сценарием и историей. */
 
-import { ALIGN, ANIM_IN, ANIM_OUT, EFFECTS, FITS, FONTS, FREE, LOOKS, SIGNS, TONES, batchPlan, hasContent, isVideo, migrateHistory, moveCue, normalizeCue, pickCue, tillEnd } from "./logic.mjs";
+import { ALIGN, ANIM_IN, ANIM_OUT, EFFECTS, FITS, FONTS, FREE, LOOKS, SIGNS, batchPlan, hasContent, isVideo, migrateHistory, moveCue, normalizeCue, pickCue, tillEnd } from "./logic.mjs";
 import { buildItem, buildMedia, fitItem } from "./screen.mjs";
 import { actorArt, figure } from "./art.mjs";
 import { dressFx, startFx } from "./fx.mjs";
@@ -428,15 +428,14 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
 
   /** Рисунок главы: знак и цвет. */
   #skyFields(s) {
-    const pick = (key, list, title, pre, face) => `<div class="ntr-f"><span>${title}</span><div class="ntr-seg ntr-pick">${list.map((v) =>
-      `<button type="button" data-do="sky" data-key="${key}" data-v="${v}" aria-pressed="${s[key] === v}" data-tooltip="${L(`${pre}.${v}`)}" aria-label="${L(`${pre}.${v}`)}">${face(v)}</button>`).join("")}</div></div>`;
-    return `<div class="ntr-sky-row">${pick("sign", SIGNS, L("Sign"), "Signs", (v) => signIcon(v) || ico("ban"))}${pick("tone", TONES, L("Tone"), "Tones", (v) => `<b style="background:${skyColors(v)[0]}"></b>`)}</div>`;
+    return `<div class="ntr-sky-row"><div class="ntr-f"><span>${L("Sign")}</span><div class="ntr-seg ntr-pick">${SIGNS.map((v) =>
+      `<button type="button" data-do="sign" data-v="${v}" aria-pressed="${s.sign === v}" data-tooltip="${L(`Signs.${v}`)}" aria-label="${L(`Signs.${v}`)}">${signIcon(v) || ico("ban")}</button>`).join("")}</div></div>
+      <div class="ntr-f"><span>${L("Tone")}</span><div class="ntr-color"><input type="color" data-s="tone" value="${skyColors(s.tone)[0]}" aria-label="${L("Tone")}"><button type="button" data-do="uncolor" data-v="tone"${s.tone ? "" : " hidden"} data-tooltip="${L("AsLook")}" aria-label="${L("AsLook")}">${ico("xmark")}</button></div></div></div>`;
   }
 
   #tuning({ look, over, style: s }) {
     const asLook = ["", L("AsLook")], anims = (list) => list.map((a) => [a, L(`Anim.${a}`)]);
-    const color = (key, def, none) => `<div>${L(key === "color" ? "Color" : "Outline")}<span class="ntr-color"><input type="color" data-s="${key}" value="${s[key] || def}">${
-      s[key] ? `<button type="button" data-do="uncolor" data-v="${key}" data-tooltip="${none}">${ico("xmark")}</button>` : `<em>${none}</em>`}</span></div>`;
+    const color = (key, def, none) => `<div>${L(key === "color" ? "Color" : "Outline")}<span class="ntr-color"><input type="color" data-s="${key}" value="${s[key] || def}"><button type="button" data-do="uncolor" data-v="${key}"${s[key] ? "" : " hidden"} data-tooltip="${none}">${ico("xmark")}</button><em${s[key] ? " hidden" : ""}>${none}</em></span></div>`;
     return `<div class="ntr-tuning">
       <label>${L("Font")}<select data-s="font">${opts([asLook, ...FONTS.map((f) => [f, f])], s.font)}</select></label>
       <label>${L("Size")}<span class="ntr-range"><input type="range" data-s="size" min="40" max="250" step="5" value="${s.size}"><output>${s.size}%</output></span></label>
@@ -558,7 +557,7 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
       case "hold": c.hold = v === "0" ? 0 : "auto"; this.#touch(); this.drawEdit(); break;
       case "uncolor": c.style[v] = ""; this.#touch(); this.drawEdit(); this.drawStage(); break;
       case "fx": c.style.fx = v; this.#touch(); this.drawFx(); this.drawStage(true); break;
-      case "sky": c.style[b.dataset.key] = v; this.#touch(); this.drawEdit(); this.drawStage(); break;
+      case "sign": c.style.sign = v; this.#touch(); this.drawEdit(); this.drawStage(); break;
       case "to": this.#toggleTarget(b.dataset.u); break;
       case "look": this.#setLook(b.dataset.look, b.dataset.own); break;
       case "look-save": this.#saveLook(); break;
@@ -607,6 +606,9 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
       c.style = normalizeCue({ style: { ...c.style, [s]: v } }).style;
       const out = e.target.parentElement.querySelector("output");
       if (out) out.textContent = `${v}%`;
+      if (e.target.type === "color") { // поля не перерисовываем: пропал бы щелчок, которым закрыли палитру
+        for (const el of e.target.parentElement.querySelectorAll("button, em")) el.hidden = el.tagName === "EM";
+      }
     } else return;
     this.#touch();
     if (f !== "hold" && f !== "over") this.drawStage(s === "animIn" || s === "inSec");
@@ -614,7 +616,6 @@ export class NarratorApp extends foundry.applications.api.ApplicationV2 {
 
   #change(e) {
     if ("scripts" in e.target.dataset) { this.flush(); this.scriptId = e.target.value; this.#pick(null); this.#redraw(); }
-    if (e.target.type === "color") this.drawEdit(); // у своего цвета есть кнопка сброса
     const { m } = e.target.dataset;
     if (m === "src") this.#setMedia(e.target.value);
     if (m === "loop") { this.cue.media.loop = e.target.checked; this.#touch(); this.drawEdit(); }

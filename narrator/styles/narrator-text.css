@@ -216,7 +216,7 @@
 
 .ntr-sky-row { display: flex; gap: 10px; } .ntr-sky-row > :first-child { flex: 5; } .ntr-sky-row > :last-child { flex: 4; }
 .ntr-app .ntr-pick > * { height: 28px; min-height: 0; min-width: 0; padding: 0; flex: 1 1 0; }
-.ntr-pick svg { width: 17px; height: 17px; } .ntr-pick b { width: 14px; height: 14px; border-radius: 50%; opacity: .75; } .ntr-pick :is([aria-pressed="true"], button:hover) b { opacity: 1; } .ntr-pick [aria-pressed="true"] b { outline: 2px solid var(--ntr-gold2); outline-offset: 2px; }
+.ntr-pick svg { width: 17px; height: 17px; }
 
 .ntr-app .ntr-tune { align-self: flex-start; }
 .ntr-tuning { display: flex; flex-direction: column; gap: 7px; }
@@ -227,6 +227,7 @@
 .ntr-app .ntr-color input { width: 44px; height: 24px; flex: none; padding: 1px 2px; margin: 0; border: 1px solid var(--ntr-line); border-radius: 3px; background: var(--ntr-field); cursor: pointer; }
 .ntr-app .ntr-color button { width: 22px; height: 22px; color: var(--ntr-dim); }
 .ntr-app .ntr-color button:hover { color: var(--ntr-text); }
+.ntr-app .ntr-sky-row .ntr-color input { flex: 1; width: 0; height: 30px; }
 .ntr-tuning > .ntr-check { grid-template-columns: 18px 1fr; } .ntr-check input { margin: 0; width: 16px; height: 16px; }
 
 .ntr-act { display: flex; gap: 8px; padding: 10px 14px 12px; border-top: 1px solid var(--ntr-line); }

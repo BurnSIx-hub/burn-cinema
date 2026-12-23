@@ -1,7 +1,6 @@
 /** Нарратор: «небесная карта» над названием главы. Рисунок собирается кодом, картинок у него нет. */
 
-/** Цвет линий и цвет, которым они вспыхивают, пока вычерчиваются. */
-const TONE = { gold: ["#d9bd82", "#fff3d2"], ice: ["#8fb9d6", "#e6f6ff"], blood: ["#cf6a5c", "#ffe2da"], moss: ["#97b878", "#eefadc"] };
+const GOLD = "#d9bd82"; // пока Мастер не выбрал свой цвет
 
 const SIGN = {
   star: ["M0-32 4.6-4.6 32 0 4.6 4.6 0 32-4.6 4.6-32 0-4.6-4.6Z", "M13-13 7.5-2 13 13 2 7.5-13 13-7.5 2-13-13-2-7.5Z"],
@@ -67,7 +66,13 @@ export function buildSky({ sign }) {
   return art;
 }
 
-export const skyColors = (tone) => TONE[tone];
+/** Цвет линий и цвет, которым они вспыхивают, пока вычерчиваются: тот же оттенок, но почти белый. */
+export function skyColors(tone) {
+  const ac = tone || GOLD, [r, g, b] = [1, 3, 5].map((i) => parseInt(ac.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  const hue = !d ? 0 : max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [ac, `hsl(${Math.round(hue * 60)}, ${Math.round(Math.min(1, d * 3) * 100)}%, 93%)`]; // по размаху каналов: у почти белого и чёрного оттенка нет
+}
 /** Один знак — для кнопки в окне. */
 export const signIcon = (sign) => (SIGN[sign].length ? `<svg viewBox="-34 -34 68 68" inert>${SIGN[sign].map((d) => `<path d="${d}" fill="currentColor"/>`).join("")}</svg>` : "");
 

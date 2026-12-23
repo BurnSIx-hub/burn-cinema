@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "narrator");
 
 export async function runNarratorTests(check) {
-  const { LOOKS, ANIM_IN, ANIM_OUT, ALIGN, EFFECTS, FITS, SIGNS, TONES, afterCue, batchPlan, filePrefix, hasContent, hasText, isVideo, isWorldFile, migrateHistory, moveCue, normalizeCue, normalizeStore, pickCue, tillEnd, timing } =
+  const { LOOKS, ANIM_IN, ANIM_OUT, ALIGN, EFFECTS, FITS, SIGNS, afterCue, batchPlan, filePrefix, hasContent, hasText, isVideo, isWorldFile, migrateHistory, moveCue, normalizeCue, normalizeStore, pickCue, tillEnd, timing } =
     await import(pathToFileURL(join(root, "scripts/logic.mjs")).href);
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -38,11 +38,18 @@ export async function runNarratorTests(check) {
   check("нарратор: до конца — только видео без повтора", tillEnd(normalizeCue({ media: { src: "a.webm" } })) && !tillEnd(normalizeCue({ media: { src: "a.webm", loop: true } }))
     && !tillEnd(normalizeCue({ media: { src: "a.webp" } })) && !tillEnd(empty));
 
-  const sky = normalizeCue({ look: "chapter", style: { sign: "moon", tone: "ice" } }).style;
-  check("нарратор: знак и цвет главы", sky.sign === "moon" && sky.tone === "ice" && bad.style.sign === SIGNS[0] && bad.style.tone === TONES[0]
+  const sky = normalizeCue({ look: "chapter", style: { sign: "moon", tone: "#12ab9F" } }).style;
+  check("нарратор: знак и цвет главы", sky.sign === "moon" && sky.tone === "#12ab9F" && bad.style.sign === SIGNS[0] && bad.style.tone === ""
     && normalizeStore({ looks: [{ id: "l", look: "chapter", style: sky }] }).looks[0].style.sign === "moon");
   const src = readFileSync(join(root, "scripts/sky.mjs"), "utf8");
-  check("нарратор: у каждого знака и цвета есть рисунок", [...SIGNS, ...TONES].every((k) => new RegExp(`\\b${k}: \\[`).test(src)));
+  const tone = (v) => normalizeCue({ style: { tone: v } }).style.tone;
+  check("нарратор: прежние готовые цвета главы стали цветами палитры", tone("gold") === "" && tone("ice") === "#8fb9d6" && tone("blood") === "#cf6a5c" && tone("moss") === "#97b878"
+    && ["red;}", "toString", 5, null].every((v) => tone(v) === ""));
+  const { skyColors } = await import(pathToFileURL(join(root, "scripts/sky.mjs")).href);
+  check("нарратор: линии — выбранным цветом, вспышка — его светлым оттенком", same(skyColors("#8fb9d6"), ["#8fb9d6", "hsl(205, 84%, 93%)"]) && skyColors("")[0] === "#d9bd82"
+    && ["#000000", "#ffffff", "#808080"].every((v) => same(skyColors(v), [v, "hsl(0, 0%, 93%)"])) && skyColors("#ff0010")[1] === "hsl(356, 100%, 93%)"
+    && ["#fffefe", "#010000", "#f8f8ff"].every((v) => +/, (\d+)%, 93/.exec(skyColors(v)[1])[1] <= 8), skyColors("#8fb9d6")[1]);
+  check("нарратор: у каждого знака есть рисунок", SIGNS.every((k) => new RegExp(`\\b${k}: \\[`).test(src)));
 
   const { hasFx } = await import(pathToFileURL(join(root, "scripts/fx.mjs")).href);
   check("нарратор: каждый эффект написан", EFFECTS.every(hasFx));
@@ -112,11 +119,11 @@ export async function runNarratorTests(check) {
   check("нарратор: ключи ru, en и es совпадают", same(Object.keys(ru), Object.keys(en)) && same(Object.keys(ru), Object.keys(es)));
   const code = readdirSync(join(root, "scripts")).map((f) => readFileSync(join(root, "scripts", f), "utf8")).join("\n");
   const used = new Set([...code.matchAll(/(?:\bLF?\(|tool\("[\w-]+", "[\w-]+", |NARRATOR\.)"?([A-Z]\w+)"?/g)].map((m) => `NARRATOR.${m[1]}`));
-  for (const [list, pre] of [[LOOKS, "Looks"], [LOOKS, "Samples"], [[...ANIM_IN, ...ANIM_OUT], "Anim"], [ALIGN, "Aligns"], [SIGNS, "Signs"], [TONES, "Tones"], [EFFECTS, "Effects"], [[...FITS, ...FITS.map((f) => `${f}Hint`)], "Fits"], [["ready", "loading", "wait", "error", "big", "full"], "Ready"], [["narratorNext", "narratorHide", "narratorNextHint", "narratorHideHint"], "Keys"]]) {
+  for (const [list, pre] of [[LOOKS, "Looks"], [LOOKS, "Samples"], [[...ANIM_IN, ...ANIM_OUT], "Anim"], [ALIGN, "Aligns"], [SIGNS, "Signs"], [EFFECTS, "Effects"], [[...FITS, ...FITS.map((f) => `${f}Hint`)], "Fits"], [["ready", "loading", "wait", "error", "big", "full"], "Ready"], [["narratorNext", "narratorHide", "narratorNextHint", "narratorHideHint"], "Keys"]]) {
     for (const k of list) used.add(`NARRATOR.${pre}.${k}`);
   }
   for (const m of code.matchAll(/\? "(\w+)" : "(\w+)"\)/g)) { used.add(`NARRATOR.${m[1]}`); used.add(`NARRATOR.${m[2]}`); }
-  const missing = [...used].filter((k) => !(k in ru) && !/^NARRATOR\.(Looks|Samples|Anim|Aligns|Signs|Tones|Effects|Keys|[a-z].*)$/.test(k));
+  const missing = [...used].filter((k) => !(k in ru) && !/^NARRATOR\.(Looks|Samples|Anim|Aligns|Signs|Effects|Keys|[a-z].*)$/.test(k));
   check("нарратор: у каждой строки кода есть перевод", !missing.length, missing.join(", "));
   const extra = Object.keys(ru).filter((k) => !used.has(k));
   check("нарратор: лишних строк нет", !extra.length, extra.join(", "));

@@ -6,7 +6,7 @@
     "minimum": "14",
     "verified": "14"
   },
-  "description": "Киностудия Мастера в одном модуле-картотеке: кастинг сцен (casting-call), нарратор (narrator-text), загрузочные экраны (epic-loading-screens), оценки глав (session-ratings), карточки NPC (npc-cards) и «Восприятие безумия» — колода видений для одного игрока, и «Осмотр предметов» — квестовый осмотр предметов на карте. Настройки прежних модулей подхватываются автоматически.",
+  "description": "Киностудия Мастера в одном модуле-картотеке: кастинг сцен (casting-call), нарратор (narrator-text), загрузочные экраны (epic-loading-screens), оценки глав (session-ratings), карточки NPC (npc-cards) и «Восприятие безумия» — колода видений для одного игрока, и «Осмотр предметов» — квестовый осмотр предметов на карте, и «Реакции зала» — аплодисменты и смех за кадром. Настройки прежних модулей подхватываются автоматически.",
   "authors": [
     {
       "name": "Vyazn & Claude"
@@ -26,6 +26,7 @@
     "madness/scripts/index.js",
     "inspect/scripts/main.mjs",
     "loot/scripts/main.mjs",
+    "audience/scripts/main.mjs",
     "scripts/catalog.js"
   ],
   "styles": [
@@ -37,7 +38,8 @@
     "madness/styles/madness.css",
     "inspect/styles/inspect.css",
     "inspect/styles/journal.css",
-    "loot/styles/loot.css"
+    "loot/styles/loot.css",
+    "audience/styles/audience.css"
   ],
   "languages": [
     {
@@ -159,6 +161,21 @@
       "lang": "es",
       "name": "Español",
       "path": "loot/lang/es.json"
+    },
+    {
+      "lang": "ru",
+      "name": "Русский",
+      "path": "audience/lang/ru.json"
+    },
+    {
+      "lang": "en",
+      "name": "English",
+      "path": "audience/lang/en.json"
+    },
+    {
+      "lang": "es",
+      "name": "Español",
+      "path": "audience/lang/es.json"
     }
   ],
   "socket": true,

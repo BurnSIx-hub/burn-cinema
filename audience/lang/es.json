@@ -1,0 +1,25 @@
+{
+  "BURNAUDIENCE": {
+    "Title": "Reacciones del público",
+    "Volume": "Volumen",
+    "Key": "Reacción del público: {name}",
+    "Signs": {
+      "applause": "Aplausos",
+      "laugh": "Risas",
+      "roar": "Carcajadas",
+      "cheer": "Vítores",
+      "ooh": "¡Oooh!",
+      "aww": "¡Qué lindo!",
+      "gasp": "¡Ah!",
+      "groan": "Decepción",
+      "boo": "¡Buuu!",
+      "whistle": "Silbido",
+      "slowclap": "Clap… clap…",
+      "crickets": "Grillos",
+      "drumroll": "Redoble",
+      "rimshot": "Ba-dum-tss",
+      "trombone": "Fracaso",
+      "stop": "Silencio"
+    }
+  }
+}

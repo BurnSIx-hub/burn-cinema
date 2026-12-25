@@ -1,0 +1,25 @@
+{
+  "BURNAUDIENCE": {
+    "Title": "Studio Audience",
+    "Volume": "Volume",
+    "Key": "Studio audience: {name}",
+    "Signs": {
+      "applause": "Applause",
+      "laugh": "Laugh",
+      "roar": "Big Laugh",
+      "cheer": "Cheer",
+      "ooh": "Ooh!",
+      "aww": "Aww",
+      "gasp": "Gasp!",
+      "groan": "Groan",
+      "boo": "Boo!",
+      "whistle": "Whistle",
+      "slowclap": "Slow Clap",
+      "crickets": "Crickets",
+      "drumroll": "Drumroll",
+      "rimshot": "Ba-dum-tss",
+      "trombone": "Fail",
+      "stop": "Quiet"
+    }
+  }
+}

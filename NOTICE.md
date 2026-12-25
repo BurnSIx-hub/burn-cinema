@@ -67,6 +67,49 @@ drawn in code; no image generator or third-party texture was used.
 - `magnifier.svg` (cursor): hand-written SVG, created by the author with the
   help of Claude (Anthropic).
 
+### Studio Audience (`audience/assets/`)
+
+- `console.webp`, `lit.webp`, `red.webp`: modelled and rendered by the author
+  in Blender with the help of Claude (Anthropic). No third-party images were used.
+
+## Sounds
+
+### Studio Audience (`audience/sounds/`)
+
+Real recordings from Freesound, all released under Creative Commons 0
+(https://creativecommons.org/publicdomain/zero/1.0/). They were cut, filtered
+and levelled for the module. Thanks to the authors:
+
+- `applause-1`: "Applause " by Kubuzz, https://freesound.org/people/Kubuzz/sounds/334941/
+- `applause-2`: "Theatre Applause.wav" by makosan, https://freesound.org/people/makosan/sounds/135191/
+- `applause-3`: "Applause 5" by unfa, https://freesound.org/people/unfa/sounds/162764/
+- `applause-4`: "Small applause" by Breviceps, https://freesound.org/people/Breviceps/sounds/462362/
+- `laugh-1`, `laugh-2`, `laugh-3`, `laugh-4`, `roar-1`: "Sitcom Laughter 9x, Small Audience" by Kinoton, https://freesound.org/people/Kinoton/sounds/383207/
+- `roar-2`, `roar-3`: "Audience laughing" by Soundeffects4You, https://freesound.org/people/Soundeffects4You/sounds/231258/
+- `cheer-1`: "Cheer 1 short.wav" by jayfrosting, https://freesound.org/people/jayfrosting/sounds/333405/
+- `cheer-2`: "Woo 2.wav" by jayfrosting, https://freesound.org/people/jayfrosting/sounds/333421/
+- `cheer-3`: "cheering and clapping crowd 2" by AlaskaRobotics, https://freesound.org/people/AlaskaRobotics/sounds/221567/
+- `ooh-1`, `ooh-2`, `ooh-3`, `ooh-4`: "Crowd Ooohs and Ahhhs in Excitement" by noah0189, https://freesound.org/people/noah0189/sounds/264499/
+- `ooh-5`: "Group Ooh 1" by CHallSmith, https://freesound.org/people/CHallSmith/sounds/870650/
+- `aww-1`: "aww.wav" by phmiller42, https://freesound.org/people/phmiller42/sounds/124996/
+- `gasp-1`: "Crowd shock.wav" by deleted_user_2104797, https://freesound.org/people/deleted_user_2104797/sounds/324898/
+- `gasp-2`: "Gasp 1 with surprise.wav" by jayfrosting, https://freesound.org/people/jayfrosting/sounds/333412/
+- `gasp-3`: "small crowd gasp shock surprise" by HowardV, https://freesound.org/people/HowardV/sounds/264376/
+- `groan-1`: "crowd `oh - - disappointed.mp3" by mrrap4food, https://freesound.org/people/mrrap4food/sounds/619007/
+- `groan-2`: "Group Groan 2" by CHallSmith, https://freesound.org/people/CHallSmith/sounds/870631/
+- `boo-1`: "boo.wav" by dr_skitz, https://freesound.org/people/dr_skitz/sounds/353925/
+- `boo-2`, `boo-3`: "Crowd Boo.wav" by deleted_user_2104797, https://freesound.org/people/deleted_user_2104797/sounds/324893/
+- `whistle-1`: "Wolf  Whistle.wav" by deleted_user_4389770, https://freesound.org/people/deleted_user_4389770/sounds/241258/
+- `whistle-2`: "Wolf Whistle" by OwlStorm, https://freesound.org/people/OwlStorm/sounds/320150/
+- `slowclap-1`: "Slow Clapping" by UdoS, https://freesound.org/people/UdoS/sounds/511483/
+- `crickets-1`: "crickets" by FreethinkerAnon, https://freesound.org/people/FreethinkerAnon/sounds/129678/
+- `rimshot-1`: "Musical, Percussion, Drums, Ba-Dum-Tss" by Vein_Adams, https://freesound.org/people/Vein_Adams/sounds/713649/
+- `rimshot-2`: "Baddum Tish - Comedy Rimshots - classic rim shot.wav" by OverlookHotelRecords, https://freesound.org/people/OverlookHotelRecords/sounds/271208/
+- `trombone-1`: "wah wah sad trombone.wav" by kirbydx, https://freesound.org/people/kirbydx/sounds/175409/
+- `trombone-2`: "horn_fail_wahwah_1.wav" by TaranP, https://freesound.org/people/TaranP/sounds/362206/
+- `drumroll-1`: "Drum Roll, Please!" by HoBoTrails, https://freesound.org/people/HoBoTrails/sounds/424927/
+- `drumroll-2`: "Drum Roll Please.wav" by Scheffler, https://freesound.org/people/Scheffler/sounds/201211/
+
 ## Module code
 
 🔥 Cinema itself is MIT-licensed — see [`LICENSE`](LICENSE).

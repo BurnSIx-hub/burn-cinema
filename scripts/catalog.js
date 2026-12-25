@@ -68,6 +68,13 @@ const CARDS = [
     playerTitleKey: "BURNLOOT.Settings.Looks.Name",
     icon: "fa-solid fa-sack",
     run: () => game.burnCinema?.openLoot?.()
+  },
+  {
+    id: "audience",
+    titleKey: "BURNAUDIENCE.Title",
+    icon: "fa-solid fa-hands-clapping",
+    gmOnly: true,
+    run: () => game.burnCinema?.openAudience?.()
   }
 ];
 

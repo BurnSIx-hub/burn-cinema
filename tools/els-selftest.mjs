@@ -978,6 +978,12 @@ function check(name, cond, detail = "") {
   await runRatingsTests(check);
 }
 
+// 17. Реакции зала (audience/)
+{
+  const { runAudienceTests } = await import("./audience-selftest.mjs");
+  await runAudienceTests(check);
+}
+
 console.log(`ELS selftest: ${passed} прошло, ${failures.length} не прошло`);
 for (const f of failures) console.log(`  ✗ ${f}`);
 process.exit(failures.length ? 1 : 0);
